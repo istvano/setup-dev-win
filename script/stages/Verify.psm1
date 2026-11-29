@@ -14,6 +14,7 @@ Import-Module (Join-Path $libRoot 'Winget.psm1') -Force
 Import-Module (Join-Path $libRoot 'Font.psm1') -Force
 Import-Module (Join-Path $libRoot 'VSCode.psm1') -Force
 Import-Module (Join-Path $libRoot 'TerminalSettings.psm1') -Force
+Import-Module (Join-Path $libRoot 'PowerToys.psm1') -Force
 # No -Force: share the State instance the runner (or verify.ps1) loaded.
 Import-Module (Join-Path $libRoot 'State.psm1')
 
@@ -199,6 +200,14 @@ function Invoke-VerifyChecks {
         else { Write-Host "INFO apps not in any profile ($($extra.Count)): $($extra -join ', ')" }
     }
     catch { Write-Host "INFO apps not in any profile: unreadable ($($_.Exception.Message))" }
+
+    # PowerToys' one-time setup (ADR-029): informational, never a failure.
+    try {
+        if ((Get-SetupSetting -Name 'powertoysSeeded') -eq 'true') { Write-Host 'INFO PowerToys one-time setup: done' }
+        else { Write-Host 'INFO PowerToys one-time setup: not done yet (needs PowerToys and its Settings CLI, v0.102 or later; runs with the dotfiles stage once both are present)' }
+        if (Test-PowerToysDiagnosticDataOn) { Write-Host 'INFO PowerToys diagnostic data: on (switch it off in PowerToys Settings > General)' }
+    }
+    catch { Write-Host "INFO PowerToys one-time setup: unreadable ($($_.Exception.Message))" }
 
     return $results.ToArray()
 }

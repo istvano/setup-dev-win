@@ -6,6 +6,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/Common.psm1') -Force
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/WslConfig.psm1') -Force
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/TerminalSettings.psm1') -Force
+Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/PowerToys.psm1') -Force
 
 function Invoke-DotfilesStage {
     <#
@@ -14,8 +15,8 @@ function Invoke-DotfilesStage {
     .DESCRIPTION
         Installs chezmoi when absent (latest stable), applies the repository's chezmoi source and
         offers to restart WSL when .wslconfig changed, sets POWERSHELL_TELEMETRY_OPTOUT=1 for the user and
-        merges the declared Windows Terminal settings. Runs every pass, so a declared setting changed
-        in the Terminal UI is restored. Runs non-elevated.
+        merges the declared Windows Terminal settings and sets PowerToys up once (ADR-029; later changes
+        are the operator's). Runs every pass, so a declared setting changed in the Terminal UI is restored. Runs non-elevated.
     .PARAMETER Context
         Run context: Profiles, DistroRoot, LinuxRepoUrl, LinuxRef, Plan, Edition.
     .PARAMETER Plan
@@ -37,6 +38,7 @@ function Invoke-DotfilesStage {
         Write-Info 'Would install the latest stable chezmoi when absent and apply .wslconfig and the PowerShell profile from the chezmoi source (existing files that differ are backed up first).'
         Write-Info 'Would set the user environment variable POWERSHELL_TELEMETRY_OPTOUT to 1 when it is not already.'
         Write-Info 'Would merge the declared Windows Terminal settings into settings.json (backup first when it changes).'
+        Write-Info 'Would set PowerToys up once (only Awake, Hosts File Editor and FancyZones on; diagnostic data off) if it is installed and not set up yet.'
         return 'done'
     }
     try {
@@ -60,6 +62,17 @@ function Invoke-DotfilesStage {
         }
         catch {
             Write-Warn "Windows Terminal settings were not changed: $($_.Exception.Message)"
+        }
+        # PowerToys is set up once and never fails the stage either (ADR-029). Initialize-PowerToys
+        # warns for its own problems and returns failed; the catch is belt and braces.
+        try {
+            switch (Initialize-PowerToys) {
+                'not-installed' { Write-Info 'PowerToys or its Settings CLI (v0.102 or later) not found; its one-time setup runs once both are present.' }
+                default { }
+            }
+        }
+        catch {
+            Write-Warn "PowerToys was not set up: $($_.Exception.Message)"
         }
     }
     catch {

@@ -103,7 +103,7 @@ Things to expect:
 | core | yes | `Microsoft.WindowsTerminal`, `Microsoft.PowerShell`, `Git.Git`, `twpayne.chezmoi`, plus the font |
 | dev | yes | `Microsoft.VisualStudioCode`, `ZedIndustries.Zed` |
 | security | yes | `Bitwarden.Bitwarden`, `Henry++.simplewall` |
-| productivity | yes | `Obsidian.Obsidian` |
+| productivity | yes | `Obsidian.Obsidian`, `Microsoft.PowerToys` |
 | backup | no | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |
@@ -477,6 +477,42 @@ checked against the vendor's current documentation the line says "verify".
   use (Windows Terminal, browsers, the WSL network, Tailscale). It is useful only after a
   few days of answering prompts. It is the one outbound firewall here (the Mac's LuLu
   role); do not run another beside it.
+
+### PowerToys
+
+`Microsoft.PowerToys`, `productivity` (ADR-029).
+
+The first dotfiles-stage run after PowerToys is installed sets it up once: Awake, Hosts
+File Editor and FancyZones on, every other utility off, diagnostic data off if it was on.
+It backs up `%LOCALAPPDATA%\Microsoft\PowerToys\settings.json`, closes PowerToys, uses its
+Settings CLI and starts it again if it was running. Awake is enabled and left at its own
+default (passive); setup does not set an Awake mode. Until PowerToys and its Settings CLI
+(v0.102 or later) are both found the stage says so and tries again on the next run.
+
+Until the first success is recorded a retry re-applies the starting values, so a utility
+you switched on again before then may be switched off again. A utility controlled by Group
+Policy makes the setup fail on every run: remove the policy, or record `powertoysSeeded`
+in the state file by hand.
+
+Nothing is enforced afterwards: switch any utility on or off in PowerToys Settings and
+later runs leave it alone. To redo the setup, remove `powertoysSeeded` from `settings` in
+the state file (the path `Get-StatePath` prints) and run `script\setup.ps1`.
+
+Acceptance, on a machine with PowerToys installed (mark `[x]` with the date when observed):
+
+- [ ] PowerToys installs from the `productivity` profile.
+- [ ] After the first run, PowerToys Settings shows only Awake, Hosts File Editor and
+      FancyZones on, and Awake is off (passive) in the tray.
+- [ ] Switching another utility on, then running `script\setup.ps1` again, leaves it on.
+- [ ] `script\verify.ps1` prints `INFO PowerToys one-time setup: done`.
+- [ ] PowerToys is closed cleanly enough: it exits, or is ended by `Stop-Process` (at
+      once when the runner has no window to close, after about 10 seconds when it ignores
+      the request), and starts again afterwards if it was running.
+- [ ] No Settings CLI call fails with "PowerToys is starting or running".
+- [ ] A PowerToys running elevated gives the timeout warning, is left as it was, and
+      nothing is recorded.
+- [ ] On a machine where nothing needs changing, `AllowDataDiagnostics` written to 1 while
+      PowerToys runs is set to 0, and stays 0 after PowerToys restarts.
 
 ### Hardware security keys
 

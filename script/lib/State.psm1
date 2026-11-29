@@ -109,18 +109,20 @@ function Set-StageResult {
 }
 
 # Operator choices kept across runs (ADR-015): linuxUser, distroRoot and profiles,
-# under the "settings" key of the state file. No stage is named settings.
+# under the "settings" key of the state file. No stage is named settings. The same key
+# also holds powertoysSeeded ('true' once PowerToys' one-time setup succeeded), a
+# per-machine record rather than a choice; nothing passes it as a flag.
 
 function Get-SetupSetting {
     <#
     .SYNOPSIS
         Returns a persisted operator choice, or $null when none is recorded.
     .PARAMETER Name
-        linuxUser, distroRoot or profiles.
+        linuxUser, distroRoot, profiles or powertoysSeeded.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles')][string]$Name)
+    param([Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles', 'powertoysSeeded')][string]$Name)
     $state = Read-State
     if (-not $state.ContainsKey('settings') -or $state.settings -isnot [hashtable]) { return $null }
     if (-not $state.settings.ContainsKey($Name)) { return $null }
@@ -134,13 +136,13 @@ function Set-SetupSetting {
     .SYNOPSIS
         Persists an operator choice in the state file, atomically.
     .PARAMETER Name
-        linuxUser, distroRoot or profiles.
+        linuxUser, distroRoot, profiles or powertoysSeeded.
     .PARAMETER Value
         The value to keep.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
-        [Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles')][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles', 'powertoysSeeded')][string]$Name,
         [Parameter(Mandatory)][string]$Value
     )
     $state = Read-State
@@ -159,7 +161,7 @@ function Resolve-SetupSetting {
         The caller persists the outcome (Set-SetupSetting) once it has validated
         it; script/verify.ps1 only reads.
     .PARAMETER Name
-        linuxUser, distroRoot or profiles.
+        linuxUser, distroRoot, profiles or powertoysSeeded.
     .PARAMETER Value
         The flag's value; used only with -Explicit.
     .PARAMETER Explicit
@@ -170,7 +172,7 @@ function Resolve-SetupSetting {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles')][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('linuxUser', 'distroRoot', 'profiles', 'powertoysSeeded')][string]$Name,
         [AllowEmptyString()][string]$Value = '',
         [switch]$Explicit,
         [AllowEmptyString()][string]$Default = ''

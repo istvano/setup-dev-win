@@ -446,7 +446,7 @@ Eight profiles, in catalogue order: `core`, `dev`, `security`, `productivity`, `
 `productivity-extra`, `local-llm`, `lab` (no packages; Hyper-V only, Pro only). The
 default set is `core,dev,security,productivity`; `core` is always included. `backup`
 (restic, rclone) is opt-in by operator decision, not part of the default. The default
-set is capped at 40 entries (9 packages today: core 4, dev 2, security 2, productivity 1, plus the font) so the baseline stays reviewable.
+set is capped at 40 entries (10 packages today: core 4, dev 2, security 2, productivity 2, plus the font) so the baseline stays reviewable.
 `productivity-extra` holds Chrome, Firefox, Slack, Claude, ChatGPT (Store source, ADR-023), OBS Studio, mpv.net,
 Tailscale and OpenVPN. Firefox is the regular `Mozilla.Firefox`, not the Developer
 Edition (operator decision). Hand-installed apps are adopted (ADR-020).
@@ -678,3 +678,36 @@ survives (ADR-024). They are now unused, and the operator may delete them in the
 UI. The font stays `JetBrainsMono Nerd Font Mono`. Colour parity with the Mac is kept:
 setup-dev-mac makes the same change (Ghostty `iTerm2 Solarized Light`), and bat uses its
 built-in `Solarized (light)` on both the Mac and WSL.
+
+## ADR-029: PowerToys: three utilities on, set up once
+
+Status: accepted, 2026-11-29; operator decision.
+
+PowerToys (`Microsoft.PowerToys`, `productivity`) is installed for Awake mainly, plus Hosts
+File Editor and FancyZones. Every other utility is off, Awake is enabled and left at its own
+default (passive; setup does not set an Awake mode) and diagnostic data is off. These are starting values: the
+dotfiles stage applies them once and records `powertoysSeeded` in the state file; after
+that nothing is ever reverted, so a utility the operator switches on stays on. This is the
+opposite of Terminal (ADR-024), which is restored every pass: PowerToys is a tool the
+operator tunes while using it.
+
+The mechanism is PowerToys' own Settings CLI (`PowerToys.Settings.CLI.exe`: `list --json`,
+`enable`, `disable`), which needs PowerToys closed, so the step backs up `settings.json`,
+closes it, applies the changes and starts it again if it was running, and does all of that only when a module
+must change. Editing `settings.json` by hand would track an undocumented schema that
+changes between releases. DSC and Group Policy were rejected: Group Policy keys lock the
+operator out of the utility in the Settings UI, which contradicts "later changes are
+yours"; no `Software\Policies\PowerToys` key is ever written.
+
+Diagnostic data is off by default since v0.86. The step therefore writes
+`HKCU:\Software\Classes\PowerToys\AllowDataDiagnostics` only when it is found on, as `0`
+with the value kind already there, and never creates it. Verify reports it, informationally,
+when on. It is switched off straight after it is read, before any Settings CLI call,
+because each call sends a telemetry event while it is on.
+
+A problem warns and returns `failed` or `missing-modules`; the stage never fails because of PowerToys, and
+`powertoysSeeded` is written only after every step succeeded, so the next run retries.
+
+To redo the setup, remove `powertoysSeeded` from `settings` in the state file (its path is
+`Get-StatePath`) and run `script\setup.ps1` again.
+

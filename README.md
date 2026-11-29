@@ -9,7 +9,7 @@ repository `setup-dev-mac`.
 **Status:** milestone 1 (bootstrap to a working WSL distro) is implemented: stage-0,
 preflight, features, dotfiles (`.wslconfig`), wsl and verify. Phase W3 adds the apps
 stage (winget profiles and the Nerd Font); phase W4 extends dotfiles with the PowerShell
-profile, Windows Terminal settings and the PowerShell telemetry opt-out, and apps with
+profile, Windows Terminal settings, the PowerShell telemetry opt-out and the one-time PowerToys setup (ADR-029), and apps with
 the Windows-side VS Code extensions. Hardware acceptance of W3 and W4 is open. Windows
 defaults and hardening are listed in `TASKS.md`. `pwsh -File script\hardening-check.ps1` is a
 read-only security and privacy report with recommendations; nothing is applied (ADR-026).
@@ -26,7 +26,7 @@ Default: `core,dev,security,productivity`.
 | core | yes | Windows Terminal, PowerShell, Git, chezmoi, JetBrainsMono Nerd Font Mono |
 | dev | yes | Visual Studio Code, Zed |
 | security | yes | Bitwarden, simplewall |
-| productivity | yes | Obsidian |
+| productivity | yes | Obsidian, PowerToys |
 | backup | no | restic, rclone |
 | productivity-extra | no | Chrome, Firefox, Slack, Claude, ChatGPT (Microsoft Store), OBS Studio, mpv.net, Tailscale, OpenVPN |
 | local-llm | no | LM Studio |
