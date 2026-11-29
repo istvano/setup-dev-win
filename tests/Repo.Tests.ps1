@@ -258,7 +258,7 @@ Describe 'Elevation invariants' {
 
     It 'every script under script/elevated is allowlisted explicitly' {
         $elevated = @(Get-ChildItem -Path (Join-Path $script:Root 'script/elevated') -File | ForEach-Object Name)
-        $elevated | Should-BeCollection @('Enable-Features.ps1')
+        $elevated | Should-BeCollection @('Enable-Features.ps1', 'Set-ClaudePolicy.ps1')
     }
 }
 

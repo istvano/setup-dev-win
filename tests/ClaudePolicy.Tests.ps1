@@ -168,3 +168,307 @@ Describe 'Read-ClaudePolicy' {
         { Read-ClaudePolicy -Path $path } | Should-Throw '*object*'
     }
 }
+
+Describe 'Get-ClaudePolicyTargetPath' {
+    BeforeEach { $script:SavedProgramFiles = $env:ProgramFiles }
+    AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
+
+    It 'is ClaudeCode\managed-settings.json under ProgramFiles' {
+        $env:ProgramFiles = Join-Path $TestDrive 'pf'
+        $expected = Join-Path (Join-Path (Join-Path $TestDrive 'pf') 'ClaudeCode') 'managed-settings.json'
+        Get-ClaudePolicyTargetPath | Should-Be $expected
+    }
+
+    It 'throws when ProgramFiles is not set' {
+        Remove-Item Env:\ProgramFiles -ErrorAction SilentlyContinue
+        { Get-ClaudePolicyTargetPath } | Should-Throw -ExceptionMessage '*ProgramFiles*'
+    }
+}
+
+Describe 'Get-ClaudePolicyState' {
+    BeforeAll {
+        # The declared policy with its keys in another order, CRLF line endings and extra
+        # indentation: the same parsed JSON, different bytes.
+        function script:Get-ReorderedPolicyText {
+            $policy = Read-ClaudePolicy -Path $script:Declared
+            $ordered = [ordered]@{}
+            foreach ($key in @($policy.Keys | Sort-Object -Descending)) { $ordered[$key] = $policy[$key] }
+            (ConvertTo-Json -InputObject $ordered -Depth 10) -replace '\r?\n', "`r`n    "
+        }
+        function script:Write-Target {
+            param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+            $directory = Split-Path -Parent $script:Target
+            if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory | Out-Null }
+            [System.IO.File]::WriteAllText($script:Target, $Text)
+        }
+    }
+
+    BeforeEach {
+        $script:Target = Join-Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) 'managed-settings.json'
+        $target = $script:Target
+        Mock -ModuleName ClaudePolicy Get-ClaudePolicyTargetPath ({ $target }.GetNewClosure())
+    }
+
+    It 'is absent when there is no target file' {
+        Get-ClaudePolicyState | Should-Be 'absent'
+    }
+
+    It 'matches a byte copy of the declared file' {
+        Write-Target -Text ([System.IO.File]::ReadAllText($script:Declared))
+        Get-ClaudePolicyState | Should-Be 'matches'
+    }
+
+    It 'matches when only key order and whitespace differ' {
+        $text = Get-ReorderedPolicyText
+        # Not vacuous: the bytes differ and the first key is another one.
+        $text | Should-NotBe ([System.IO.File]::ReadAllText($script:Declared))
+        $text | Should-MatchString '^\{\s*"wslInheritsWindowsSettings"'
+        Write-Target -Text $text
+        Get-ClaudePolicyState | Should-Be 'matches'
+    }
+
+    It 'differs when one pinned version differs' {
+        $declared = [System.IO.File]::ReadAllText($script:Declared)
+        $text = $declared.Replace('context7-mcp@4.0.2', 'context7-mcp@4.0.3')
+        $text | Should-NotBe $declared
+        Write-Target -Text $text
+        Get-ClaudePolicyState | Should-Be 'differs'
+    }
+
+    It 'differs when an entry is missing' {
+        $policy = Read-ClaudePolicy -Path $script:Declared
+        $policy['allowedMcpServers'] = @($policy['allowedMcpServers'] | Select-Object -First 5)
+        Write-Target -Text (ConvertTo-Json -InputObject $policy -Depth 10)
+        Get-ClaudePolicyState | Should-Be 'differs'
+    }
+
+    It 'differs when the target has an extra key' {
+        $policy = Read-ClaudePolicy -Path $script:Declared
+        $policy['operatorKey'] = $true
+        Write-Target -Text (ConvertTo-Json -InputObject $policy -Depth 10)
+        Get-ClaudePolicyState | Should-Be 'differs'
+    }
+
+    It 'is unreadable when the target is <Name>' -ForEach @(
+        @{ Name = 'invalid JSON'; Text = '{ not json' }
+        @{ Name = 'a JSON array'; Text = '[1, 2]' }
+        @{ Name = 'empty'; Text = '' }
+    ) {
+        Write-Target -Text $Text
+        Get-ClaudePolicyState | Should-Be 'unreadable'
+    }
+}
+
+Describe 'ConvertTo-ClaudePolicyCanonicalJson' {
+    It 'sorts keys recursively and keeps array order, single-element arrays and null' {
+        $value = ConvertFrom-Json -InputObject '{"b":{"d":true,"c":null},"a":["y","x"],"e":[1],"f":[]}' -AsHashtable -NoEnumerate
+        InModuleScope ClaudePolicy -Parameters @{ Value = $value } {
+            ConvertTo-ClaudePolicyCanonicalJson -Value $Value
+        } | Should-Be '{"a":["y","x"],"b":{"c":null,"d":true},"e":[1],"f":[]}'
+    }
+}
+
+Describe 'Set-ClaudePolicy.ps1' {
+    BeforeAll {
+        $script:ElevatedScript = Join-Path $script:Root 'script/elevated/Set-ClaudePolicy.ps1'
+        $script:DeclaredText = [System.IO.File]::ReadAllText($script:Declared)
+        $env:SETUP_DEV_WIN_NO_MAIN = '1'
+        . $script:ElevatedScript
+    }
+    AfterAll { Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN -ErrorAction SilentlyContinue }
+
+    BeforeEach {
+        # The dot-sourced script reads the log path; the target path comes from a function
+        # that is mocked here, so nothing is ever written under Program Files.
+        $script:ElevatedLogPath = Join-Path $TestDrive "elevated-$([guid]::NewGuid().ToString('N')).log"
+        $script:PolicyDir = Join-Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) 'ClaudeCode'
+        $script:PolicyTarget = Join-Path $script:PolicyDir 'managed-settings.json'
+        $target = $script:PolicyTarget
+        Mock Get-PolicyTargetPath ({ $target }.GetNewClosure())
+        Mock Write-Host {}
+        function script:Get-PolicyDirName {
+            @(Get-ChildItem -LiteralPath $script:PolicyDir -Force | ForEach-Object Name | Sort-Object)
+        }
+        function script:Write-ExistingTarget {
+            param([Parameter(Mandatory)][string]$Text)
+            New-Item -ItemType Directory -Path $script:PolicyDir -Force | Out-Null
+            [System.IO.File]::WriteAllText($script:PolicyTarget, $Text)
+        }
+    }
+
+    It 'refuses a -Source that is a copy of the declared file elsewhere, and writes nothing' {
+        $copy = Join-Path $TestDrive "copy-$([guid]::NewGuid().ToString('N')).json"
+        Copy-Item -LiteralPath $script:Declared -Destination $copy
+        Invoke-ElevatedMain -Source $copy | Should-Be 2
+        Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] Refusing -Source*'
+    }
+
+    It 'refuses an empty -Source' {
+        Invoke-ElevatedMain -Source '' | Should-Be 2
+        Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
+    }
+
+    It 'accepts the declared path <Name>' -ForEach @(
+        @{ Name = 'spelled in upper case'; Kind = 'upper' }
+        @{ Name = 'reached through ..'; Kind = 'dotdot' }
+    ) {
+        $source = if ($Kind -eq 'upper') { $script:Declared.ToUpperInvariant() } else { Join-Path $script:Root 'mcp/../mcp/managed-settings.json' }
+        Invoke-ElevatedMain -Source $source | Should-Be 0
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be $script:DeclaredText
+    }
+
+    It 'refuses a declared file that is <Name>, and writes nothing' -ForEach @(
+        @{ Name = 'invalid JSON'; Text = '{ not json' }
+        @{ Name = 'a JSON array'; Text = '[1, 2]' }
+        @{ Name = 'empty'; Text = '' }
+    ) {
+        $bad = Join-Path $TestDrive "declared-$([guid]::NewGuid().ToString('N')).json"
+        [System.IO.File]::WriteAllText($bad, $Text)
+        Mock Get-PolicyDeclaredPath ({ $bad }.GetNewClosure())
+        Invoke-ElevatedMain -Source $bad | Should-Be 2
+        Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *not a JSON object*'
+    }
+
+    It 'refuses a declared file that is missing' {
+        $missing = Join-Path $TestDrive "missing-$([guid]::NewGuid().ToString('N')).json"
+        Mock Get-PolicyDeclaredPath ({ $missing }.GetNewClosure())
+        Invoke-ElevatedMain -Source $missing | Should-Be 2
+        Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
+    }
+
+    It 'an absent target: creates the directory and writes through a temp file in it' {
+        $script:Moves = [System.Collections.Generic.List[hashtable]]::new()
+        Mock Move-PolicyFile {
+            $script:Moves.Add(@{ Path = $Path; Destination = $Destination })
+            [System.IO.File]::Move($Path, $Destination, $true)
+        }
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 0
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be $script:DeclaredText
+        $script:Moves.Count | Should-Be 1
+        Split-Path -Parent $script:Moves[0].Path | Should-Be $script:PolicyDir
+        $script:Moves[0].Path | Should-NotBe $script:PolicyTarget
+        $script:Moves[0].Destination | Should-Be $script:PolicyTarget
+        Get-PolicyDirName | Should-BeCollection @('managed-settings.json')
+    }
+
+    It 'a different target: backs up the original content, then writes the declared file' {
+        $original = '{ "allowManagedMcpServersOnly": false, "operator": "hand-written" }'
+        Write-ExistingTarget -Text $original
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 0
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be $script:DeclaredText
+        $names = Get-PolicyDirName
+        $names.Count | Should-Be 2
+        $names[0] | Should-Be 'managed-settings.json'
+        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.\d{8}T\d{6}Z$'
+        [System.IO.File]::ReadAllText((Join-Path $script:PolicyDir $names[1])) | Should-Be $original
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString "*``[warn``] *$($names[1])*"
+    }
+
+    It 'a target that is not valid JSON: backs it up, then writes the declared file' {
+        Write-ExistingTarget -Text '{ not json'
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 0
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be $script:DeclaredText
+        $names = Get-PolicyDirName
+        $names.Count | Should-Be 2
+        [System.IO.File]::ReadAllText((Join-Path $script:PolicyDir $names[1])) | Should-Be '{ not json'
+    }
+
+    It 'an equal target (other key order and whitespace): no write, no backup, exit 0' {
+        $policy = ConvertFrom-Json -InputObject $script:DeclaredText -AsHashtable -NoEnumerate
+        $ordered = [ordered]@{}
+        foreach ($key in @($policy.Keys | Sort-Object -Descending)) { $ordered[$key] = $policy[$key] }
+        $text = (ConvertTo-Json -InputObject $ordered -Depth 10) -replace '\r?\n', "`r`n  "
+        $text | Should-NotBe $script:DeclaredText
+        Write-ExistingTarget -Text $text
+        Mock Move-PolicyFile {}
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 0
+        Should-NotInvoke Move-PolicyFile
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be $text
+        Get-PolicyDirName | Should-BeCollection @('managed-settings.json')
+    }
+
+    It 'a write failure exits 1, logs [fail], and leaves no temp file' {
+        Mock Move-PolicyFile { throw 'Access to the path is denied.' }
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 1
+        Test-Path -LiteralPath $script:PolicyTarget | Should-BeFalse
+        Get-PolicyDirName | Should-BeCollection @()
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *Access to the path is denied*'
+    }
+
+    It 'a failed replace keeps the original target and its backup' {
+        Write-ExistingTarget -Text '{ "operator": "hand-written" }'
+        Mock Move-PolicyFile { throw 'The process cannot access the file.' }
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 1
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be '{ "operator": "hand-written" }'
+        $names = Get-PolicyDirName
+        $names.Count | Should-Be 2
+        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.'
+    }
+
+    It 'a file where the directory should be exits 1 and logs [fail]' {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:PolicyDir) | Out-Null
+        [System.IO.File]::WriteAllText($script:PolicyDir, 'not a directory')
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 1
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *'
+    }
+
+    It 'canonicalises exactly as the module does (the duplication is kept in step)' -ForEach @(
+        @{ Json = '{"b":{"d":true,"c":null},"a":["y","x"],"e":[1],"f":[]}'; Expected = '{"a":["y","x"],"b":{"c":null,"d":true},"e":[1],"f":[]}' }
+        @{ Json = '{"Keys":1,"nested":[{"z":[],"y":{}}],"Count":"x"}'; Expected = '{"Count":"x","Keys":1,"nested":[{"y":{},"z":[]}]}' }
+    ) {
+        $value = ConvertFrom-Json -InputObject $Json -AsHashtable -NoEnumerate
+        $fromModule = InModuleScope ClaudePolicy -Parameters @{ Value = $value } {
+            ConvertTo-ClaudePolicyCanonicalJson -Value $Value
+        }
+        $fromModule | Should-Be $Expected
+        ConvertTo-PolicyCanonicalJson -Value $value | Should-Be $Expected
+    }
+
+    It 'imports nothing' {
+        $text = Get-Content -LiteralPath $script:ElevatedScript -Raw
+        ($text -match '(?m)^\s*(Import-Module|using\s+module)\b') | Should-BeFalse
+        ($text -match '(?mi)^#Requires\s+-Modules') | Should-BeFalse
+    }
+
+    It 'run as a script with the declared file, writes under ProgramFiles and exits 0' {
+        $pwsh = [Environment]::ProcessPath
+        $id = [guid]::NewGuid().ToString('N')
+        $pf = Join-Path $TestDrive "pf-$id"
+        $local = Join-Path $TestDrive "local-$id"
+        $savedPf = $env:ProgramFiles
+        $savedLocal = $env:LOCALAPPDATA
+        # The child must run main, so the NO_MAIN guard set for dot-sourcing is cleared for it.
+        Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN
+        $env:ProgramFiles = $pf
+        $env:LOCALAPPDATA = $local
+        $PSNativeCommandUseErrorActionPreference = $false
+        try { $output = & $pwsh -NoLogo -NoProfile -File $script:ElevatedScript -Source $script:Declared 2>&1 }
+        finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:ProgramFiles = $savedPf; $env:LOCALAPPDATA = $savedLocal }
+        $LASTEXITCODE | Should-Be 0 -Because ($output -join ' ')
+        $written = Join-Path (Join-Path $pf 'ClaudeCode') 'managed-settings.json'
+        [System.IO.File]::ReadAllText($written) | Should-Be $script:DeclaredText
+    }
+
+    It 'run as a script with another -Source, exits 2, logs under LOCALAPPDATA and writes nothing' {
+        $pwsh = [Environment]::ProcessPath
+        $id = [guid]::NewGuid().ToString('N')
+        $pf = Join-Path $TestDrive "pf-$id"
+        $local = Join-Path $TestDrive "local-$id"
+        $copy = Join-Path $TestDrive "copy-$id.json"
+        Copy-Item -LiteralPath $script:Declared -Destination $copy
+        $savedPf = $env:ProgramFiles
+        $savedLocal = $env:LOCALAPPDATA
+        Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN
+        $env:ProgramFiles = $pf
+        $env:LOCALAPPDATA = $local
+        $PSNativeCommandUseErrorActionPreference = $false
+        try { $output = & $pwsh -NoLogo -NoProfile -File $script:ElevatedScript -Source $copy 2>&1 }
+        finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:ProgramFiles = $savedPf; $env:LOCALAPPDATA = $savedLocal }
+        $LASTEXITCODE | Should-Be 2
+        ($output -join ' ') | Should-BeLikeString '*Refusing -Source*'
+        Test-Path -LiteralPath $pf | Should-BeFalse
+        (Get-Content -LiteralPath (Join-Path $local 'setup-dev-win/elevated.log') -Raw) | Should-BeLikeString '*`[fail`] Refusing -Source*'
+    }
+}
