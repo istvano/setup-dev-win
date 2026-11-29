@@ -77,8 +77,8 @@ Describe 'Invoke-VerifyChecks' {
     It 'fails the Claude Code managed policy check with the exact reason' {
         $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
         $cases = @{
-            absent     = "not installed; run $hint"
-            differs    = "differs from mcp\managed-settings.json; run $hint"
+            absent = "not installed; run $hint"
+            differs = "differs from mcp\managed-settings.json; run $hint"
             unreadable = "is not valid JSON: Claude Code will not start until it is fixed; run $hint"
         }
         foreach ($k in $cases.Keys) {
