@@ -51,7 +51,7 @@ Describe 'Get-PowerToysModuleState' {
 
     It 'reads list --json into a hashtable of booleans' {
         $script:Output = @('{', '  "Awake": true,', '  "FancyZones": false', '}')
-        $state = Get-PowerToysModuleState -CliPath $script:Cli
+        $state = InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli }
         ($state -is [hashtable]) | Should-BeTrue
         $state.Count | Should-Be 2
         ($state['Awake'] -is [bool]) | Should-BeTrue
@@ -62,33 +62,33 @@ Describe 'Get-PowerToysModuleState' {
 
     It 'throws on empty output' {
         $script:Output = @()
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
     It 'throws on JSON that is not an object' {
         $script:Output = @('[true, false]')
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
     It 'throws on output that is not JSON' {
         $script:Output = @('Awake: enabled')
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
     It 'throws on a value that is not a boolean' {
         $script:Output = @('{"Awake": "yes", "FancyZones": false}')
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
     It 'throws on a non-zero exit' {
         $script:Output = @('{"Awake": true}')
         $script:ExitCode = 1
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
     It 'lets a failing Settings CLI call throw' {
         $script:Throw = $true
-        { Get-PowerToysModuleState -CliPath $script:Cli } | Should-Throw -ExceptionMessage '*exited with code 1*'
+        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw -ExceptionMessage '*exited with code 1*'
     }
 }
 
@@ -309,7 +309,7 @@ Describe 'Initialize-PowerToys' {
         Should-NotInvoke -ModuleName PowerToys -CommandName Invoke-Native
         Should-NotInvoke -ModuleName PowerToys -CommandName Stop-PowerToysForSettings
         Should-NotInvoke -ModuleName PowerToys -CommandName Set-SetupSetting
-        (Get-Backup).Count | Should-Be 0
+        @(Get-Backup).Count | Should-Be 0
     }
 
     It 'returns not-installed when the Settings CLI is not found' {
@@ -337,12 +337,12 @@ Describe 'Initialize-PowerToys' {
         Should-NotInvoke -ModuleName PowerToys -CommandName Stop-PowerToysForSettings
         Should-NotInvoke -ModuleName PowerToys -CommandName Disable-PowerToysDiagnosticData
         Should-NotInvoke -ModuleName PowerToys -CommandName Set-SetupSetting
-        (Get-Backup).Count | Should-Be 0
+        @(Get-Backup).Count | Should-Be 0
     }
 
     It 'sets PowerToys up when it was running: backup, close, exact CLI calls, restart, record' {
         Initialize-PowerToys | Should-Be 'seeded'
-        $backups = Get-Backup
+        $backups = @(Get-Backup)
         $backups.Count | Should-Be 1
         $backups[0].Name | Should-MatchString '^settings\.json\.backup\.\d{8}T\d{6}Z$'
         (Get-Content -LiteralPath $backups[0].FullName -Raw) | Should-Be $script:Original
@@ -363,7 +363,7 @@ Describe 'Initialize-PowerToys' {
         $script:WasRunning = $false
         Remove-Item -LiteralPath $script:SettingsFile
         Initialize-PowerToys | Should-Be 'seeded'
-        (Get-Backup).Count | Should-Be 0
+        @(Get-Backup).Count | Should-Be 0
         Should-NotInvoke -ModuleName PowerToys -CommandName Start-Process
         Should-Invoke -ModuleName PowerToys -CommandName Set-SetupSetting -Times 1 -Exactly -ParameterFilter { $Name -eq 'powertoysSeeded' -and $Value -eq 'true' }
     }
@@ -401,6 +401,6 @@ Describe 'Initialize-PowerToys' {
         Should-NotInvoke -ModuleName PowerToys -CommandName Set-ItemProperty
         Should-NotInvoke -ModuleName PowerToys -CommandName Set-SetupSetting
         Should-Invoke -ModuleName PowerToys -CommandName Write-Info
-        (Get-Backup).Count | Should-Be 0
+        @(Get-Backup).Count | Should-Be 0
     }
 }
