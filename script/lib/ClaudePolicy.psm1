@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 # The Claude Code managed policy: the Mac's approved MCP catalogue, installed as the Windows
-# managed-settings.json. This part declares and validates it; the target path, the state
-# comparison and the elevated writer follow in the same module. The rules are the Mac's
+# managed-settings.json. This module declares and validates it, names the installed target
+# and compares the two; script/elevated/Set-ClaudePolicy.ps1 writes it. The rules are the Mac's
 # (setup-dev-mac tests/mcp-policy.sh): servers are allowlisted by serverCommand or serverUrl,
 # never by serverName, and every package spec carries an explicit version.
 
@@ -130,4 +130,76 @@ function Test-ClaudePolicyCatalogue {
     return $problems.ToArray()
 }
 
-Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, Test-ClaudePolicyCatalogue
+function Get-ClaudePolicyTargetPath {
+    <#
+    .SYNOPSIS
+        The installed Windows policy file Claude Code reads.
+    .DESCRIPTION
+        %ProgramFiles%\ClaudeCode\managed-settings.json. The legacy ProgramData location is not
+        read by Claude Code and is never used.
+    .OUTPUTS
+        [string] The target path. Throws when ProgramFiles is not set.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    if (-not $env:ProgramFiles) { throw 'ProgramFiles is not set; cannot locate the Claude Code managed settings.' }
+    Join-Path -Path (Join-Path -Path $env:ProgramFiles -ChildPath 'ClaudeCode') -ChildPath 'managed-settings.json'
+}
+
+function ConvertTo-ClaudePolicyCanonicalJson {
+    # Internal. Compact JSON with object keys sorted (ordinal) at every depth and array order
+    # kept, so two documents compare equal exactly when their parsed values are equal: key
+    # order and whitespace do not count. Set-ClaudePolicy.ps1 carries a copy of this function
+    # (it runs elevated and imports nothing); a test asserts the two give the same output.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()]$Value
+    )
+    if ($Value -is [System.Collections.IDictionary]) {
+        # PSBase: a key named "Keys" must not shadow the dictionary's own Keys property.
+        $keys = [string[]]@($Value.PSBase.Keys)
+        [Array]::Sort($keys, [System.StringComparer]::Ordinal)
+        $members = foreach ($key in $keys) {
+            (ConvertTo-Json -InputObject $key -Compress) + ':' + (ConvertTo-ClaudePolicyCanonicalJson -Value $Value[$key])
+        }
+        return '{' + (@($members) -join ',') + '}'
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        $items = foreach ($item in $Value) { ConvertTo-ClaudePolicyCanonicalJson -Value $item }
+        return '[' + (@($items) -join ',') + ']'
+    }
+    return [string](ConvertTo-Json -InputObject $Value -Compress)
+}
+
+function Get-ClaudePolicyState {
+    <#
+    .SYNOPSIS
+        Compares the installed policy with the declared one.
+    .DESCRIPTION
+        Parsed comparison: key order and whitespace are not a difference. Reads only.
+    .OUTPUTS
+        [string] absent (no target file), matches, differs, or unreadable (the target exists
+        but is not a JSON object, or cannot be read; Claude Code will not start with it).
+        Throws when the declared file itself cannot be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $target = Get-ClaudePolicyTargetPath
+    if (-not (Test-Path -LiteralPath $target)) { return 'absent' }
+    $declared = Read-ClaudePolicy -Path (Get-ClaudePolicyDeclaredPath)
+    try {
+        $installed = Read-ClaudePolicy -Path $target
+    }
+    catch {
+        return 'unreadable'
+    }
+    if ((ConvertTo-ClaudePolicyCanonicalJson -Value $installed) -ceq (ConvertTo-ClaudePolicyCanonicalJson -Value $declared)) {
+        return 'matches'
+    }
+    return 'differs'
+}
+
+Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, Test-ClaudePolicyCatalogue, Get-ClaudePolicyTargetPath, Get-ClaudePolicyState
