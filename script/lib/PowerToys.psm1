@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 Import-Module (Join-Path $PSScriptRoot 'Common.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'State.psm1') -Force
+# No -Force: share the State instance the runner loaded, so a reload cannot orphan its mocks or state.
+Import-Module (Join-Path $PSScriptRoot 'State.psm1')
 
 # PowerToys, set up once (starting values, never enforced): Awake, Hosts File Editor and
 # FancyZones on, every other utility off, diagnostic data off. Everything goes through
