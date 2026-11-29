@@ -451,6 +451,8 @@ Describe 'Initialize-PowerToys' {
                 'disable ColorPicker', 'disable Peek', 'enable FancyZones', 'enable Hosts',
                 'start', 'record'
             )
+            # Should-BeCollection ignores order; the diagnostic write must come before the first backup, close or CLI change.
+            (@($script:Calls) -join '|') | Should-Be 'list --json|read diagnostic|write diagnostic|backup|close|disable ColorPicker|disable Peek|enable FancyZones|enable Hosts|start|record'
             $backups = @(Get-Backup)
             $backups.Count | Should-Be 1
             $backups[0].Name | Should-MatchString '^settings\.json\.backup\.\d{8}T\d{6}Z$'

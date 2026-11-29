@@ -76,13 +76,12 @@ function Get-PowerToysSettingsPath {
 }
 
 function Get-PowerToysModuleState {
-    # Internal. Module name -> enabled, from `list --json`. Throws on a non-zero exit, on
-    # empty output and on anything but a flat JSON object of booleans (fail closed).
+    # Internal. Module name -> enabled, from `list --json`. Throws (Invoke-Native does) on a non-zero
+    # exit, on empty output and on anything but a flat JSON object of booleans (fail closed).
     [CmdletBinding()]
     [OutputType([hashtable])]
     param([Parameter(Mandatory)][string]$CliPath)
     $run = Invoke-Native -FilePath $CliPath -ArgumentList @('list', '--json')
-    if ($run.ExitCode -ne 0) { throw "The PowerToys Settings CLI exited with code $($run.ExitCode) for list --json." }
     $text = (@($run.Output) -join "`n").Trim()
     if (-not $text) { throw 'The PowerToys Settings CLI printed nothing for list --json.' }
     try { $parsed = ConvertFrom-Json -InputObject $text -AsHashtable -NoEnumerate }
@@ -156,11 +155,12 @@ function Stop-PowerToysForSettings {
     # when PowerToys was running and is now closed, $false when it was not running, and
     # throws when it is still running after TimeoutSeconds.
     #
-    # The sequence, within one bound: CloseMainWindow first, the graceful request (the
-    # runner is a tray application, so it may have no main window to close; asking is
-    # harmless either way). If it is still running at half the bound, Stop-Process ends
-    # it, without -Force: these are this session's own processes, so -Force would only
-    # skip a confirmation that is never asked. The rest of the bound waits for the exit.
+    # The sequence, within one bound: CloseMainWindow first. The runner is a tray application
+    # whose only window is hidden, so CloseMainWindow normally returns $false, and then
+    # nothing was asked and waiting would be dead time: Stop-Process follows at once. If some
+    # runner did accept the request, it gets half the bound to exit before Stop-Process ends
+    # it. Stop-Process runs without -Force: these are this session's own processes, so -Force
+    # would only skip a confirmation that is never asked. The bound's rest waits for the exit.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal; Initialize-PowerToys -Plan never calls it.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'PowerToys and its settings are names; the interface is fixed.')]
     [CmdletBinding()]
@@ -168,13 +168,17 @@ function Stop-PowerToysForSettings {
     param([ValidateRange(1, 600)][int]$TimeoutSeconds = 20)
     $running = @(Get-PowerToysProcess)
     if ($running.Count -eq 0) { return $false }
-    foreach ($runner in $running) { $null = $runner.CloseMainWindow() }
+    $asked = $false
+    foreach ($runner in $running) { if ($runner.CloseMainWindow()) { $asked = $true } }
     $polls = $TimeoutSeconds * 4
+    $stopAt = 0
+    if ($asked) { $stopAt = [int]($polls / 2) }
+    else { Stop-Process -Id @($running | ForEach-Object { $_.Id }) -ErrorAction SilentlyContinue }
     for ($i = 1; $i -le $polls; $i++) {
         Start-Sleep -Milliseconds 250
         $left = @(Get-PowerToysProcess)
         if ($left.Count -eq 0) { return $true }
-        if ($i -eq [int]($polls / 2)) {
+        if ($i -eq $stopAt) {
             Stop-Process -Id @($left | ForEach-Object { $_.Id }) -ErrorAction SilentlyContinue
         }
     }
@@ -287,12 +291,14 @@ function Initialize-PowerToys {
            (a keep module it does not list is missing-modules, nothing changed) and the
            AllowDataDiagnostics value (unreadable or an unsupported kind is failed,
            nothing changed).
-        5. Only when some module must be disabled or enabled: settings.json is backed
+        5. AllowDataDiagnostics is set to 0, with its own kind, only when present and on,
+           before any other change: each Settings CLI call sends a telemetry event while
+           it is on.
+        6. Only when some module must be disabled or enabled: settings.json is backed
            up, PowerToys is closed if running (one that will not close is failed),
            every enabled module outside the keep set is disabled and every keep module
            that is off is enabled; the first failing call stops the changes.
-        6. AllowDataDiagnostics is set to 0, with its own kind, only when present and on.
-        7. PowerToys is started again if it was closed, whatever happened in 5 and 6.
+        7. PowerToys is started again if it was closed, whatever happened in 6.
         8. powertoysSeeded is recorded, and the result is seeded.
         Runs non-elevated; writes no Group Policy key.
     .PARAMETER Plan
@@ -338,6 +344,11 @@ function Initialize-PowerToys {
             return 'missing-modules'
         }
         $diagnostic = Get-PowerToysDiagnosticData
+        # Diagnostic data goes first: each Settings CLI call below sends a telemetry event while
+        # it is on. Same kind, never created; a failure here changes nothing else.
+        if (Disable-PowerToysDiagnosticData -Data $diagnostic) {
+            Write-Info 'PowerToys diagnostic data was on; it is now off.'
+        }
         $actions = [System.Collections.Generic.List[string[]]]::new()
         foreach ($module in $changes.Disable) { $actions.Add([string[]]@('disable', $module)) }
         foreach ($module in $changes.Enable) { $actions.Add([string[]]@('enable', $module)) }
@@ -354,9 +365,6 @@ function Initialize-PowerToys {
                     break
                 }
             }
-        }
-        if ($result -eq 'seeded' -and (Disable-PowerToysDiagnosticData -Data $diagnostic)) {
-            Write-Info 'PowerToys diagnostic data was on; it is now off.'
         }
     }
     catch {
