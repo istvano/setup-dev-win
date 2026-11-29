@@ -135,7 +135,7 @@ function Invoke-VerifyChecks {
                 switch (Get-ClaudePolicyState) {
                     'absent' { "not installed; run $hint" }
                     'differs' { "differs from mcp\managed-settings.json; run $hint" }
-                    'unreadable' { "is not valid JSON: Claude Code will not start until it is fixed; run $hint" }
+                    'unreadable' { "cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint" }
                     default { '' }
                 }
             }))

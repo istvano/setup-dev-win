@@ -11,8 +11,11 @@
     ClaudePolicy.psm1 on purpose, and a test asserts the two compare alike.
 
     -Source must resolve (case-insensitively) to this repository's
-    mcp\managed-settings.json, found from this script's own location, and must
-    parse as a JSON object; anything else is refused before the target is touched.
+    mcp\managed-settings.json, found from this script's own location, must be a
+    plain file (not a reparse point) and must parse as a JSON object; anything else
+    is refused before the target is touched. These checks guard against caller
+    mistakes; the trust boundary is the checkout's integrity plus UAC consent
+    (ADR-030, ADR-004).
     The file's text is read once, checked, and those same bytes are written.
 
     An installed file whose parsed JSON equals the source is left alone. A different
@@ -172,6 +175,11 @@ function Invoke-PolicyRequest {
     }
     if (-not (Test-Path -LiteralPath $declared -PathType Leaf)) {
         Write-ElevatedLine -Level fail -Message "The declared policy file is missing: $declared."
+        return 2
+    }
+    # A link would install bytes from wherever it points, outside the checkout; only a plain file is accepted.
+    if ((Get-Item -LiteralPath $declared -Force).Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) {
+        Write-ElevatedLine -Level fail -Message "Refusing the declared policy $declared, which is a reparse point (a link), not a plain file."
         return 2
     }
     # Read once: the bytes that are checked are the bytes that are written.

@@ -751,12 +751,18 @@ Decisions:
   different existing target to `managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>` (milliseconds,
   so two backups in a second do not collide) beside it, creates the directory with the inherited
   Program Files ACL, writes through a temp file in the same directory and moves it into place, and
-  exits 0 written-or-equal, 1 failure.
+  exits 0 written-or-equal, 1 failure. It also refuses (exit 2) a declared path that is a reparse
+  point (a link). These checks guard against caller mistakes, not against someone who can write
+  the checkout, who could edit the elevated script itself: the trust boundary is the checkout's
+  integrity plus UAC consent, as for `Enable-Features.ps1` (ADR-004).
 - The dotfiles stage stays non-elevated. It validates the declared file first and does not elevate
   (no UAC prompt) when it has problems; it elevates only when the installed file is absent,
   differs or is unreadable. A declined prompt or a failure warns and leaves the stage `done`
   (ADR-024); verify keeps reporting it. `-Plan` calls nothing.
-- Verify has a counted check, `Claude Code managed policy`, with one message per state.
+- Verify has a counted check, `Claude Code managed policy`, with one message per state. It checks
+  only `managed-settings.json`: `managed-settings.d\*.json` drop-ins (merged with the file) and an
+  HKLM registry policy (ranked above the file), both admin-only, can change the effective policy
+  without verify seeing it (Claude Code documentation, checked 2026-11-29).
 
 Rejected: downloading the Mac's file at setup; one generator for all three repositories (couples
 them for a six-line list). Not done: Claude Code itself is not installed here, only its policy.

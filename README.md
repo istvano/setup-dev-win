@@ -50,7 +50,9 @@ After a reboot or a failure, re-run `pwsh -File script\setup.ps1` (or step 4 aga
 stages are idempotent and `-Profiles`, `-DistroRoot` and `-LinuxUser` are remembered.
 Check the result at any time, read-only, with `pwsh -File script\verify.ps1` (exit 0 =
 all good). Expect a few UAC prompts on the first run (Git, enabling Windows features,
-the WSL installer, and any app installer that needs admin); installing PowerShell 7 (the MSIX package) normally raises none.
+the WSL installer, installing the Claude Code managed policy, and any app installer that needs
+admin); installing PowerShell 7 (the MSIX package) normally raises none. Later runs prompt for the
+Claude Code policy only when the installed file is absent or differs.
 See `docs/OPERATIONS.md`.
 
 **When the run finishes, two steps inside `wsl -d dev` are yours:** make zsh your login

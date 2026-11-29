@@ -5,6 +5,12 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
+    # Every Pester run in this job (the gate and the Windows PowerShell 5.1 step):
+    # Invoke-ElevatedScript refuses while this is 1, so no test can elevate or
+    # write a system path. script/test.ps1 sets it too; tests/Repo.Tests.ps1
+    # asserts both.
+    env:
+      SETUP_DEV_WIN_NO_ELEVATION: '1'
     defaults:
       run:
         shell: pwsh

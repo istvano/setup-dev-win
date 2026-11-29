@@ -177,7 +177,7 @@ Describe 'Workflows' {
                 if (-not $ok) { "$($file.Name): job $name runs Pester without SETUP_DEV_WIN_NO_ELEVATION: '1' in its job env" }
             }
         }
-        @($checked) | Should-ContainCollection @('validate.yml:windows')
+        ($checked -contains 'validate.yml:windows') | Should-BeTrue -Because 'the scan must find the windows job (no vacuous pass)'
         @($offenders) | Should-BeCollection @()
     }
 
@@ -315,7 +315,9 @@ Describe 'Elevation invariants' {
                 }
             }
         }
-        @($callers) | Should-ContainCollection @('Dotfiles.Tests.ps1:Dotfiles', 'WslConfig.Tests.ps1:Dotfiles', 'Features.Tests.ps1:Features')
+        foreach ($expected in 'Dotfiles.Tests.ps1:Dotfiles', 'WslConfig.Tests.ps1:Dotfiles', 'Features.Tests.ps1:Features') {
+            ($callers -contains $expected) | Should-BeTrue -Because "the scan must find $expected (no vacuous pass)"
+        }
         @($offenders) | Should-BeCollection @()
     }
 

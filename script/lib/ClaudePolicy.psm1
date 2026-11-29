@@ -117,6 +117,7 @@ function Test-ClaudePolicyCatalogue {
         elseif ($Policy[$flag] -isnot [bool] -or -not $Policy[$flag]) { $problems.Add("$flag must be true.") }
     }
     if (-not $Policy.ContainsKey('deniedMcpServers')) { $problems.Add('deniedMcpServers is missing.') }
+    elseif ($Policy['deniedMcpServers'] -isnot [System.Collections.IList]) { $problems.Add('deniedMcpServers must be a list (a JSON array).') }
     if (-not $Policy.ContainsKey('allowedMcpServers')) {
         $problems.Add('allowedMcpServers is missing.')
     }
@@ -181,7 +182,8 @@ function Get-ClaudePolicyState {
         Parsed comparison: key order and whitespace are not a difference. Reads only.
     .OUTPUTS
         [string] absent (no target file), matches, differs, or unreadable (the target exists
-        but is not a JSON object, or cannot be read; Claude Code will not start with it).
+        but cannot be read, for example access is denied, or is not a JSON object; Claude Code
+        may not start, or may run without the policy).
         Throws when the declared file itself cannot be read.
     #>
     [CmdletBinding()]
@@ -202,4 +204,34 @@ function Get-ClaudePolicyState {
     return 'differs'
 }
 
-Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, Test-ClaudePolicyCatalogue, Get-ClaudePolicyTargetPath, Get-ClaudePolicyState
+function Get-ClaudePolicyLatestBackup {
+    <#
+    .SYNOPSIS
+        The newest backup Set-ClaudePolicy.ps1 left beside the installed policy.
+    .DESCRIPTION
+        Looks for managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ> in the target's
+        directory, which a standard user can read. The newest is chosen by its stamp, not
+        by file time: a backup is a copy and keeps the original's write time. Reads only and
+        never throws for a missing or unreadable directory.
+    .OUTPUTS
+        [string] The backup's full path, or an empty string when there is none.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $directory = Split-Path -Parent (Get-ClaudePolicyTargetPath)
+    try {
+        $names = @(Get-ChildItem -LiteralPath $directory -File -Force -ErrorAction Stop |
+                Where-Object { $_.Name -match '^managed-settings\.json\.backup\.\d{8}T\d{9}Z$' } |
+                ForEach-Object Name)
+    }
+    catch {
+        return ''
+    }
+    if ($names.Count -eq 0) { return '' }
+    $sorted = [string[]]$names
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    return (Join-Path -Path $directory -ChildPath $sorted[-1])
+}
+
+Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, Test-ClaudePolicyCatalogue, Get-ClaudePolicyTargetPath, Get-ClaudePolicyState, Get-ClaudePolicyLatestBackup

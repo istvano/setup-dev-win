@@ -85,7 +85,11 @@ Things to expect:
   so `wsl` still runs; `verify` keeps reporting it. On a first install Terminal generates
   its own `dev` profile only after the `wsl` stage, so the second setup run is the one
   that hides it; until the distro exists, a new Terminal window opening `dev` shows an
-  error. Run non-elevated.
+  error. Last, it installs the Claude Code managed policy (`mcp\managed-settings.json` as
+  `C:\Program Files\ClaudeCode\managed-settings.json`, ADR-030) when the installed file is
+  absent or differs: the stage's only UAC prompt, from `script/elevated/Set-ClaudePolicy.ps1`. A
+  declined prompt or a failure warns and the stage still finishes; see "Claude Code managed
+  policy". Run non-elevated.
 - `wsl` reads the newest `Ubuntu-26.04` image URL and SHA256 from Microsoft's
   `DistributionInfo.json` (it stops if that cannot be read), downloads the image to
   `<DistroRoot>\cache`, verifies its SHA256, installs it as `dev` under
@@ -650,9 +654,17 @@ ADR-030. The dotfiles stage installs `mcp\managed-settings.json` as
 servers, each an exact pinned command) plus `wslInheritsWindowsSettings: true`, so Claude Code in
 `dev` follows it too. A UAC prompt appears only when the installed file is absent or differs; an
 existing different file is first copied beside it to
-`managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. A declined prompt warns and the stage
+`managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. Before that prompt the console warns
+that the installed file will be replaced, and after a successful install it prints the backup's
+full path (the elevated window closes by itself). A declined prompt warns and the stage
 still finishes; `pwsh -File script\setup.ps1 -Stage dotfiles` retries, and verify reports the
 state. Failures are logged to `%LOCALAPPDATA%\setup-dev-win\elevated.log`.
+
+Verify checks only `managed-settings.json`. Claude Code also merges `managed-settings.d\*.json`
+drop-ins beside it, and an HKLM registry policy (the `Settings` value under
+`HKLM\SOFTWARE\Policies\ClaudeCode`) ranks above the file. Both need admin to write and either can
+change the effective policy without verify noticing. If the effective policy surprises you, run
+`/status` in `claude`: its `Setting sources` line names the managed source in use.
 
 Effect on existing servers: servers outside the catalogue, servers a plugin brings and every
 URL (`serverUrl`) server are refused in Claude Code on Windows and in WSL. The catalogue's own

@@ -17,7 +17,9 @@ function Invoke-DotfilesStage {
         Installs chezmoi when absent (latest stable), applies the repository's chezmoi source and
         offers to restart WSL when .wslconfig changed, sets POWERSHELL_TELEMETRY_OPTOUT=1 for the user and
         merges the declared Windows Terminal settings and sets PowerToys up once (ADR-029; later changes
-        are the operator's). Runs every pass, so a declared setting changed in the Terminal UI is restored. Runs non-elevated.
+        are the operator's), and installs the Claude Code managed policy when it is absent or differs
+        (ADR-030; the stage's only UAC prompt, from script/elevated/Set-ClaudePolicy.ps1). Runs every
+        pass, so a declared setting changed in the Terminal UI is restored. Runs non-elevated.
     .PARAMETER Context
         Run context: Profiles, DistroRoot, LinuxRepoUrl, LinuxRef, Plan, Edition.
     .PARAMETER Plan
@@ -85,14 +87,36 @@ function Invoke-DotfilesStage {
             if ($problems.Count -gt 0) {
                 Write-Warn "Claude Code managed policy was not installed: mcp\managed-settings.json is invalid ($($problems -join '; '))."
             }
-            elseif ((Get-ClaudePolicyState) -eq 'matches') {
-                Write-Ok 'Claude Code managed policy is up to date.'
-            }
             else {
-                Write-Info 'Installing the Claude Code managed policy (approve the UAC prompt).'
-                $code = Invoke-ElevatedScript -Name 'Set-ClaudePolicy' -ArgumentList @('-Source', $declared)
-                if ($code -eq 0) { Write-Ok 'Claude Code managed policy installed.' }
-                else { Write-Warn "Claude Code managed policy was not installed (exit $code); $policyHint." }
+                $state = Get-ClaudePolicyState
+                if ($state -eq 'matches') {
+                    Write-Ok 'Claude Code managed policy is up to date.'
+                }
+                else {
+                    # The elevated window closes when it is done, so the operator hears about a
+                    # replacement here: before the prompt, and the backup's name after it.
+                    $replacing = $state -in 'differs', 'unreadable'
+                    if ($state -eq 'differs') {
+                        Write-Warn 'The installed Claude Code policy differs and will be replaced; the previous file is kept beside it as managed-settings.json.backup.<UTC stamp>.'
+                    }
+                    elseif ($state -eq 'unreadable') {
+                        Write-Warn 'The installed Claude Code policy cannot be read or is not valid JSON (Claude Code may not start or may run without the policy); it will be replaced and the previous file kept beside it as managed-settings.json.backup.<UTC stamp>.'
+                    }
+                    $backupBefore = if ($replacing) { Get-ClaudePolicyLatestBackup } else { '' }
+                    Write-Info 'Installing the Claude Code managed policy (approve the UAC prompt).'
+                    $code = Invoke-ElevatedScript -Name 'Set-ClaudePolicy' -ArgumentList @('-Source', $declared)
+                    if ($code -eq 0) {
+                        Write-Ok 'Claude Code managed policy installed.'
+                        if ($replacing) {
+                            # Only a backup this run made: the newest one, if it is not the one from before.
+                            $backupAfter = Get-ClaudePolicyLatestBackup
+                            if ($backupAfter -and $backupAfter -ne $backupBefore) {
+                                Write-Info "The previous Claude Code policy is kept as $backupAfter."
+                            }
+                        }
+                    }
+                    else { Write-Warn "Claude Code managed policy was not installed (exit $code); $policyHint." }
+                }
             }
         }
         catch {
