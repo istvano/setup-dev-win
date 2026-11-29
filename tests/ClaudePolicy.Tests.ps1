@@ -136,6 +136,29 @@ Describe 'Test-ClaudePolicyCatalogue' {
         $problems.Count | Should-Be 1
         $problems[0] | Should-BeLikeString '*allowManagedMcpServersOnly*'
     }
+
+    It 'names deniedMcpServers that is <Name>, not a list' -ForEach @(
+        @{ Name = 'null'; Kind = 'null' }
+        @{ Name = 'a string'; Kind = 'string' }
+        @{ Name = 'an object'; Kind = 'object' }
+    ) {
+        $policy = Get-FreshPolicy
+        $policy['deniedMcpServers'] = switch ($Kind) {
+            'null' { $null }
+            'string' { 'github' }
+            default { @{ serverName = 'github' } }
+        }
+        $policy.ContainsKey('deniedMcpServers') | Should-BeTrue
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems | Should-BeCollection @('deniedMcpServers must be a list (a JSON array).')
+    }
+
+    It 'accepts deniedMcpServers as an empty list' {
+        $policy = Get-FreshPolicy
+        $policy['deniedMcpServers'] = @()
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        ($problems -join '; ') | Should-Be ''
+    }
 }
 
 Describe 'Read-ClaudePolicy' {
@@ -259,6 +282,38 @@ Describe 'Get-ClaudePolicyState' {
     }
 }
 
+Describe 'Get-ClaudePolicyLatestBackup' {
+    # ProgramFiles points at TestDrive in this process, so the real Program Files is never read.
+    BeforeEach {
+        $script:SavedProgramFiles = $env:ProgramFiles
+        $env:ProgramFiles = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:PolicyDir = Join-Path $env:ProgramFiles 'ClaudeCode'
+    }
+    AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
+
+    It 'is empty when the policy directory does not exist' {
+        Get-ClaudePolicyLatestBackup | Should-Be ''
+    }
+
+    It 'is empty when the directory holds no backup' {
+        New-Item -ItemType Directory -Path $script:PolicyDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:PolicyDir 'managed-settings.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $script:PolicyDir 'managed-settings.json.backup.notes') -Value 'x'
+        Get-ClaudePolicyLatestBackup | Should-Be ''
+    }
+
+    It 'is the full path of the backup with the newest stamp, whatever the file times say' {
+        New-Item -ItemType Directory -Path $script:PolicyDir | Out-Null
+        foreach ($stamp in '20261129T100000000Z', '20261129T120000123Z', '20261129T110000000Z') {
+            Set-Content -LiteralPath (Join-Path $script:PolicyDir "managed-settings.json.backup.$stamp") -Value $stamp
+        }
+        # A backup is a copy, which keeps the original's write time, so time cannot order them.
+        (Get-Item -LiteralPath (Join-Path $script:PolicyDir 'managed-settings.json.backup.20261129T100000000Z')).LastWriteTime = (Get-Date).AddDays(1)
+        Set-Content -LiteralPath (Join-Path $script:PolicyDir 'managed-settings.json.backup.zzz') -Value 'not a stamp'
+        Get-ClaudePolicyLatestBackup | Should-Be (Join-Path $script:PolicyDir 'managed-settings.json.backup.20261129T120000123Z')
+    }
+}
+
 Describe 'ConvertTo-ClaudePolicyCanonicalJson' {
     It 'sorts keys recursively and keeps array order, single-element arrays and null' {
         $value = ConvertFrom-Json -InputObject '{"b":{"d":true,"c":null},"a":["y","x"],"e":[1],"f":[]}' -AsHashtable -NoEnumerate
@@ -333,6 +388,26 @@ Describe 'Set-ClaudePolicy.ps1' {
         Invoke-ElevatedMain -Source $bad | Should-Be 2
         Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
         (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *not a JSON object*'
+    }
+
+    It 'refuses a declared file that is a reparse point (a symbolic link), and writes nothing' {
+        $id = [guid]::NewGuid().ToString('N')
+        $real = Join-Path $TestDrive "real-$id.json"
+        Copy-Item -LiteralPath $script:Declared -Destination $real
+        $link = Join-Path $TestDrive "link-$id.json"
+        try { New-Item -ItemType SymbolicLink -Path $link -Target $real -ErrorAction Stop | Out-Null }
+        catch {
+            # Creating a symbolic link needs admin or Developer Mode on Windows. CI has both, so
+            # there the test must run; elsewhere it is skipped with the reason.
+            if ($env:CI -eq 'true') { throw }
+            Set-ItResult -Skipped -Because "cannot create a symbolic link here: $($_.Exception.Message)"
+            return
+        }
+        (Get-Item -LiteralPath $link -Force).Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) | Should-BeTrue
+        Mock Get-PolicyDeclaredPath ({ $link }.GetNewClosure())
+        Invoke-ElevatedMain -Source $link | Should-Be 2
+        Test-Path -LiteralPath $script:PolicyDir | Should-BeFalse
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *reparse point*'
     }
 
     It 'refuses a declared file that is missing' {

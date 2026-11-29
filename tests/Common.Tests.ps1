@@ -54,7 +54,43 @@ Describe 'Invoke-Native' {
     }
 }
 
+Describe 'The test suite' {
+    # script/test.ps1 and every CI job that runs Pester set this, so a test that forgets to mock
+    # Invoke-ElevatedScript hits its refusal instead of a real UAC prompt or a system write.
+    It 'runs with elevation disabled (SETUP_DEV_WIN_NO_ELEVATION=1)' {
+        $env:SETUP_DEV_WIN_NO_ELEVATION | Should-Be '1'
+    }
+}
+
 Describe 'Invoke-ElevatedScript' {
+    BeforeEach {
+        # These tests drive the real function with Start-Process mocked, so the suite-wide
+        # barrier is lifted for each one and put back after it.
+        $script:SavedNoElevation = $env:SETUP_DEV_WIN_NO_ELEVATION
+        Remove-Item Env:\SETUP_DEV_WIN_NO_ELEVATION -ErrorAction SilentlyContinue
+    }
+    AfterEach { $env:SETUP_DEV_WIN_NO_ELEVATION = $script:SavedNoElevation }
+
+    It 'refuses to elevate while the test suite runs, before Start-Process' {
+        $env:SETUP_DEV_WIN_NO_ELEVATION = '1'
+        Mock -ModuleName Common Resolve-ElevatedScriptPath { '/fake/script/elevated/Set-ClaudePolicy.ps1' }
+        Mock -ModuleName Common Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        { Invoke-ElevatedScript -Name 'Set-ClaudePolicy' -ArgumentList @('-Source', 'x') } |
+            Should-Throw -ExceptionMessage 'Elevation is disabled while the test suite runs (SETUP_DEV_WIN_NO_ELEVATION).'
+        Should-NotInvoke -CommandName Start-Process -ModuleName Common
+    }
+
+    It 'elevates as usual when SETUP_DEV_WIN_NO_ELEVATION is <Value>' -ForEach @(
+        @{ Value = 'unset' }
+        @{ Value = '0' }
+    ) {
+        if ($Value -ne 'unset') { $env:SETUP_DEV_WIN_NO_ELEVATION = $Value }
+        Mock -ModuleName Common Resolve-ElevatedScriptPath { '/fake/script/elevated/x.ps1' }
+        Mock -ModuleName Common Start-Process { [pscustomobject]@{ ExitCode = 5 } }
+        Invoke-ElevatedScript -Name 'x' | Should-Be 5
+        Should-Invoke -CommandName Start-Process -ModuleName Common -Exactly -Times 1
+    }
+
     It 'refuses <Name>' -ForEach @(
         @{ Name = '..\setup' }
         @{ Name = '../setup' }
