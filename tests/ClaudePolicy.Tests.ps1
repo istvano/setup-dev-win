@@ -53,7 +53,7 @@ Describe 'the declared policy file' {
 
     It 'has no problems' {
         $problems = @(Test-ClaudePolicyCatalogue -Policy (Get-FreshPolicy))
-        $problems.Count | Should-Be 0
+        ($problems -join '; ') | Should-Be ''
     }
 }
 
@@ -109,7 +109,8 @@ Describe 'Test-ClaudePolicyCatalogue' {
     It 'accepts a scoped package that carries a version' {
         $policy = Get-FreshPolicy
         $policy.allowedMcpServers += @{ serverCommand = @('npx', '-y', '@scope/name@1.2.3') }
-        @(Test-ClaudePolicyCatalogue -Policy $policy).Count | Should-Be 0
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        ($problems -join '; ') | Should-Be ''
     }
 
     It 'names a scoped package without a version' {
