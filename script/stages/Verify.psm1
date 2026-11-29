@@ -204,7 +204,7 @@ function Invoke-VerifyChecks {
     # PowerToys' one-time setup (ADR-029): informational, never a failure.
     try {
         if ((Get-SetupSetting -Name 'powertoysSeeded') -eq 'true') { Write-Host 'INFO PowerToys one-time setup: done' }
-        else { Write-Host 'INFO PowerToys one-time setup: not done yet (runs with the dotfiles stage once PowerToys is installed)' }
+        else { Write-Host 'INFO PowerToys one-time setup: not done yet (needs PowerToys and its Settings CLI, v0.102 or later; runs with the dotfiles stage once both are present)' }
         if (Test-PowerToysDiagnosticDataOn) { Write-Host 'INFO PowerToys diagnostic data: on (switch it off in PowerToys Settings > General)' }
     }
     catch { Write-Host "INFO PowerToys one-time setup: unreadable ($($_.Exception.Message))" }

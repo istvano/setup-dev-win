@@ -41,11 +41,10 @@ Describe 'Get-PowerToysModulePlan' {
 Describe 'Get-PowerToysModuleState' {
     BeforeEach {
         $script:Output = @()
-        $script:ExitCode = 0
         $script:Throw = $false
         Mock -ModuleName PowerToys Invoke-Native {
             if ($script:Throw) { throw 'PowerToys.Settings.CLI.exe exited with code 1.' }
-            [pscustomobject]@{ ExitCode = $script:ExitCode; Output = [string[]]$script:Output }
+            [pscustomobject]@{ ExitCode = 0; Output = [string[]]$script:Output }
         }
     }
 
@@ -77,12 +76,6 @@ Describe 'Get-PowerToysModuleState' {
 
     It 'throws on a value that is not a boolean' {
         $script:Output = @('{"Awake": "yes", "FancyZones": false}')
-        { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
-    }
-
-    It 'throws on a non-zero exit' {
-        $script:Output = @('{"Awake": true}')
-        $script:ExitCode = 1
         { InModuleScope PowerToys -Parameters @{ Cli = $script:Cli } { param($Cli) Get-PowerToysModuleState -CliPath $Cli } } | Should-Throw
     }
 
@@ -164,7 +157,8 @@ Describe 'Stop-PowerToysForSettings' {
         $script:RunningFor = 0
         $script:Closed = 0
         $script:Runner = [pscustomobject]@{ Id = 4242 }
-        $script:Runner | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { $script:Closed++; $true }
+        $script:CloseResult = $true
+        $script:Runner | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { $script:Closed++; $script:CloseResult }
         # The first call is the "is it running" check; each later one is a poll.
         Mock -ModuleName PowerToys Get-PowerToysProcess {
             $script:Seen++
@@ -192,6 +186,16 @@ Describe 'Stop-PowerToysForSettings' {
         $script:RunningFor = 3
         InModuleScope PowerToys { Stop-PowerToysForSettings -TimeoutSeconds 1 } | Should-BeTrue
         Should-Invoke -ModuleName PowerToys -CommandName Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -contains 4242 }
+    }
+
+    It 'goes straight to Stop-Process, with no half-bound wait, when there is no window to close' {
+        # The runner's only window is hidden, so CloseMainWindow returns false.
+        $script:CloseResult = $false
+        $script:RunningFor = 1
+        InModuleScope PowerToys { Stop-PowerToysForSettings -TimeoutSeconds 1 } | Should-BeTrue
+        $script:Closed | Should-Be 1
+        Should-Invoke -ModuleName PowerToys -CommandName Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -contains 4242 }
+        Should-Invoke -ModuleName PowerToys -CommandName Start-Sleep -Times 1 -Exactly
     }
 
     It 'returns true when PowerToys exits just after the last poll' {
@@ -443,9 +447,9 @@ Describe 'Initialize-PowerToys' {
         It 'sets PowerToys up when it was running, every step in order' {
             Initialize-PowerToys | Should-Be 'seeded'
             @($script:Calls) | Should-BeCollection @(
-                'list --json', 'read diagnostic', 'backup', 'close',
+                'list --json', 'read diagnostic', 'write diagnostic', 'backup', 'close',
                 'disable ColorPicker', 'disable Peek', 'enable FancyZones', 'enable Hosts',
-                'write diagnostic', 'start', 'record'
+                'start', 'record'
             )
             $backups = @(Get-Backup)
             $backups.Count | Should-Be 1
@@ -466,9 +470,9 @@ Describe 'Initialize-PowerToys' {
             Remove-Item -LiteralPath $script:SettingsFile
             Initialize-PowerToys | Should-Be 'seeded'
             @($script:Calls) | Should-BeCollection @(
-                'list --json', 'read diagnostic', 'close',
+                'list --json', 'read diagnostic', 'write diagnostic', 'close',
                 'disable ColorPicker', 'disable Peek', 'enable FancyZones', 'enable Hosts',
-                'write diagnostic', 'record'
+                'record'
             )
             @(Get-Backup).Count | Should-Be 0
         }
@@ -483,28 +487,25 @@ Describe 'Initialize-PowerToys' {
         It 'returns failed without enabling, disabling, starting or recording when PowerToys will not close' {
             $script:StopThrows = $true
             Initialize-PowerToys | Should-Be 'failed'
-            @($script:Calls) | Should-BeCollection @('list --json', 'read diagnostic', 'backup', 'close')
+            @($script:Calls) | Should-BeCollection @('list --json', 'read diagnostic', 'write diagnostic', 'backup', 'close')
             Should-Invoke -ModuleName PowerToys -CommandName Write-Warn -Times 1 -Exactly
         }
 
         It 'stops at the first failing CLI call, restarts PowerToys and records nothing' {
             $script:FailOn = 'disable Peek'
             Initialize-PowerToys | Should-Be 'failed'
-            @($script:Calls) | Should-BeCollection @('list --json', 'read diagnostic', 'backup', 'close', 'disable ColorPicker', 'disable Peek', 'start')
+            @($script:Calls) | Should-BeCollection @('list --json', 'read diagnostic', 'write diagnostic', 'backup', 'close', 'disable ColorPicker', 'disable Peek', 'start')
             Should-Invoke -ModuleName PowerToys -CommandName Write-Warn -Times 1 -Exactly -ParameterFilter {
                 $Message -eq 'PowerToys: could not disable Peek; nothing recorded, the next setup run retries.'
             }
         }
 
-        It 'restarts PowerToys and records nothing when the diagnostic write fails after the close' {
+        It 'returns failed before any backup or close when the diagnostic write fails' {
             $script:DiagWriteThrows = $true
             Initialize-PowerToys | Should-Be 'failed'
-            @($script:Calls) | Should-BeCollection @(
-                'list --json', 'read diagnostic', 'backup', 'close',
-                'disable ColorPicker', 'disable Peek', 'enable FancyZones', 'enable Hosts',
-                'write diagnostic', 'start'
-            )
+            @($script:Calls) | Should-BeCollection @('list --json', 'read diagnostic', 'write diagnostic')
             Should-Invoke -ModuleName PowerToys -CommandName Write-Warn -Times 1 -Exactly -ParameterFilter { $Message -like '*registry access is not allowed*' }
+            @(Get-Backup).Count | Should-Be 0
         }
 
         It 'returns failed and records nothing when PowerToys cannot be started again' {

@@ -39,10 +39,10 @@ Describe 'Invoke-DotfilesStage PowerToys step' {
         @($script:Infos | Where-Object { $_ -eq 'Would set PowerToys up once (only Awake, Hosts File Editor and FancyZones on; diagnostic data off) if it is installed and not set up yet.' }).Count | Should-Be 1
     }
 
-    It 'says so when PowerToys is not installed yet' {
+    It 'says so when PowerToys or its Settings CLI is not found' {
         $script:Result = 'not-installed'
         Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        @($script:Infos | Where-Object { $_ -eq 'PowerToys is not installed yet; its one-time setup runs on a later setup run.' }).Count | Should-Be 1
+        @($script:Infos | Where-Object { $_ -eq 'PowerToys or its Settings CLI (v0.102 or later) not found; its one-time setup runs once both are present.' }).Count | Should-Be 1
     }
 
     It 'prints nothing more for already-done, seeded and failed' {

@@ -67,7 +67,7 @@ function Invoke-DotfilesStage {
         # warns for its own problems and returns failed; the catch is belt and braces.
         try {
             switch (Initialize-PowerToys) {
-                'not-installed' { Write-Info 'PowerToys is not installed yet; its one-time setup runs on a later setup run.' }
+                'not-installed' { Write-Info 'PowerToys or its Settings CLI (v0.102 or later) not found; its one-time setup runs once both are present.' }
                 default { }
             }
         }

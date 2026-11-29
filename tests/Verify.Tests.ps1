@@ -75,7 +75,7 @@ Describe 'Invoke-VerifyChecks' {
     It 'reports the PowerToys one-time setup as not done yet, without failing' {
         $script:PtSeeded = $null
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        Test-Line 'INFO PowerToys one-time setup: not done yet (runs with the dotfiles stage once PowerToys is installed)' | Should-BeTrue
+        Test-Line 'INFO PowerToys one-time setup: not done yet (needs PowerToys and its Settings CLI, v0.102 or later; runs with the dotfiles stage once both are present)' | Should-BeTrue
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
     }
 
