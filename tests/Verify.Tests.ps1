@@ -122,9 +122,9 @@ Describe 'Invoke-VerifyChecks' {
 
     It 'passes every check on a healthy machine' {
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
-        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 9
+        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 10
         (Test-Line 'OK Apps') | Should-BeTrue
         (Test-Line '*linux verify line*') | Should-BeTrue
     }
@@ -328,7 +328,7 @@ Describe 'Invoke-VerifyChecks' {
         Mock -ModuleName Verify Test-WingetPackage { throw "winget list failed for $Id" }
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
         ($r | Where-Object Name -EQ 'Apps').Ok | Should-BeFalse
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
     }
 
     It 'drift: lists installed ids in no profile, minus the allowlist, case-insensitively' {
@@ -382,7 +382,7 @@ Describe 'Invoke-VerifyChecks' {
         $script:Chezmoi = @{ Ok = $false; Output = @('x') }
         $script:LinuxExit = 1
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 3
     }
 }

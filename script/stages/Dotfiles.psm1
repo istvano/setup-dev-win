@@ -7,6 +7,7 @@ Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/Common.psm1') -
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/WslConfig.psm1') -Force
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/TerminalSettings.psm1') -Force
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/PowerToys.psm1') -Force
+Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/ClaudePolicy.psm1') -Force
 
 function Invoke-DotfilesStage {
     <#
@@ -38,6 +39,7 @@ function Invoke-DotfilesStage {
         Write-Info 'Would install the latest stable chezmoi when absent and apply .wslconfig and the PowerShell profile from the chezmoi source (existing files that differ are backed up first).'
         Write-Info 'Would set the user environment variable POWERSHELL_TELEMETRY_OPTOUT to 1 when it is not already.'
         Write-Info 'Would merge the declared Windows Terminal settings into settings.json (backup first when it changes).'
+        Write-Info 'Would install the Claude Code managed policy (mcp\managed-settings.json) into C:\Program Files\ClaudeCode when it is absent or differs (one UAC prompt; an existing different file is backed up first).'
         Write-Info 'Would set PowerToys up once (only Awake, Hosts File Editor and FancyZones on; diagnostic data off) if it is installed and not set up yet.'
         return 'done'
     }
@@ -73,6 +75,28 @@ function Invoke-DotfilesStage {
         }
         catch {
             Write-Warn "PowerToys was not set up: $($_.Exception.Message)"
+        }
+        # The Claude Code managed policy (ADR-030): the only part of this stage that elevates, and only
+        # when the installed file differs. A problem warns and never fails the stage (ADR-024).
+        $policyHint = 'run pwsh -File script\setup.ps1 -Stage dotfiles to retry; the elevated log is %LOCALAPPDATA%\setup-dev-win\elevated.log'
+        try {
+            $declared = Get-ClaudePolicyDeclaredPath
+            $problems = @(Test-ClaudePolicyCatalogue -Policy (Read-ClaudePolicy -Path $declared))
+            if ($problems.Count -gt 0) {
+                Write-Warn "Claude Code managed policy was not installed: mcp\managed-settings.json is invalid ($($problems -join '; '))."
+            }
+            elseif ((Get-ClaudePolicyState) -eq 'matches') {
+                Write-Ok 'Claude Code managed policy is up to date.'
+            }
+            else {
+                Write-Info 'Installing the Claude Code managed policy (approve the UAC prompt).'
+                $code = Invoke-ElevatedScript -Name 'Set-ClaudePolicy' -ArgumentList @('-Source', $declared)
+                if ($code -eq 0) { Write-Ok 'Claude Code managed policy installed.' }
+                else { Write-Warn "Claude Code managed policy was not installed (exit $code); $policyHint." }
+            }
+        }
+        catch {
+            Write-Warn "Claude Code managed policy was not installed: $($_.Exception.Message); $policyHint."
         }
     }
     catch {

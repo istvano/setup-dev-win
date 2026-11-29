@@ -14,7 +14,8 @@ the Windows-side VS Code extensions. Hardware acceptance of W3 and W4 is open. W
 defaults and hardening are listed in `TASKS.md`. `pwsh -File script\hardening-check.ps1` is a
 read-only security and privacy report with recommendations; nothing is applied (ADR-026).
 `pwsh -File script\browser-profile.ps1 ensure-defaults` creates isolated `personal` and `work`
-browser data roots for Chrome and Firefox (ADR-027).
+browser data roots for Chrome and Firefox (ADR-027). The dotfiles stage also installs the Claude Code managed
+policy (the Mac's pinned MCP catalogue, inherited by WSL; one UAC prompt when it differs, ADR-030).
 
 ## Profiles
 

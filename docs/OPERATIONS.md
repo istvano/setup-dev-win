@@ -49,6 +49,7 @@ prompts on a first run, each from the source named:
 | Git installer | README step 2 (`winget install Git.Git`), before this repository runs |
 | PowerShell 7 | stage-0 installs the latest stable package, which is MSIX: a per-user install that normally raises no prompt (ADR-016) |
 | Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018) |
+| Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` is absent or differs from `mcp\managed-settings.json` (ADR-030) |
 | App installers that need admin | winget, per package (the apps stage never elevates); a declined prompt fails only that app; the run continues (ADR-022) |
 
 A re-run with everything in place raises none of them.
@@ -166,6 +167,9 @@ default; it never writes. Every failure is shown, not just the first.
    `Terminal settings` and `PowerShell telemetry opt-out` follow check 4: Terminal carries the
    declared settings (a pass with a note before Terminal has ever launched), and
    `POWERSHELL_TELEMETRY_OPTOUT` is `1` for the user.
+   The `Claude Code managed policy` check follows: the installed
+   `C:\Program Files\ClaudeCode\managed-settings.json` exists, is valid JSON and equals
+   `mcp\managed-settings.json` (parsed comparison).
 5. Distro `dev` is registered, under the root, WSL 2, and starts as the configured user
    with uid >= 1000.
    The `Apps` check runs after check 5 and before check 6: every package of the selected
@@ -638,3 +642,32 @@ Names are lowercase letters, digits, dots, underscores and hyphens, starting wit
 or digit. `open` creates the profile if needed, then starts the browser on it (Chrome with
 `--user-data-dir`, Firefox with `-no-remote -profile`) and fails when the browser is not
 installed (select `productivity-extra`). Creating the roots does not sign in anywhere.
+
+## Claude Code managed policy
+
+ADR-030. The dotfiles stage installs `mcp\managed-settings.json` as
+`C:\Program Files\ClaudeCode\managed-settings.json`: the Mac's approved MCP catalogue (six
+servers, each an exact pinned command) plus `wslInheritsWindowsSettings: true`, so Claude Code in
+`dev` follows it too. A UAC prompt appears only when the installed file is absent or differs; an
+existing different file is first copied beside it to
+`managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. A declined prompt warns and the stage
+still finishes; `pwsh -File script\setup.ps1 -Stage dotfiles` retries, and verify reports the
+state. Failures are logged to `%LOCALAPPDATA%\setup-dev-win\elevated.log`.
+
+Effect on existing servers: servers outside the catalogue, servers a plugin brings and every
+URL (`serverUrl`) server are refused in Claude Code on Windows and in WSL. The catalogue's own
+Atlassian entry is a `serverCommand` (`mcp-remote`), which is allowed.
+
+Add a catalogue server: run `claude mcp add <name> -- <exact command>` with the command exactly
+as the catalogue lists it, arguments in order. Servers not in the catalogue are refused. To
+approve a new one, add its `serverCommand` entry with an explicit version to the catalogue.
+
+Bump a pin in all three repositories, by hand, in the same change: setup-dev-mac
+`mcp/managed-settings.json`, setup-dev-win `mcp/managed-settings.json` and setup-dev-linux-wsl
+`mcp/catalogue.json`. Then run `pwsh -File script\setup.ps1 -Stage dotfiles` here (one prompt).
+
+Acceptance (needs Claude Code installed, which this repository does not do):
+
+1. `pwsh -File script\verify.ps1` shows `OK Claude Code managed policy`.
+2. In `dev`, start `claude` and run `/status`: the settings sources list the managed file.
+3. `claude mcp add probe -- npx -y left-pad@1.3.0` is refused as not allowed by enterprise policy.
