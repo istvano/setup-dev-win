@@ -127,7 +127,7 @@ function Test-ClaudePolicyCatalogue {
             $index++
         }
     }
-    return , [string[]]$problems.ToArray()
+    return $problems.ToArray()
 }
 
 Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, Test-ClaudePolicyCatalogue
