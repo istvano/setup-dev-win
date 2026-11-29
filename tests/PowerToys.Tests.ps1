@@ -547,3 +547,33 @@ Describe 'Initialize-PowerToys' {
         }
     }
 }
+
+Describe 'Test-PowerToysDiagnosticDataOn' {
+    BeforeEach {
+        $script:Data = @{ Present = $true; Value = [long]1; Kind = [Microsoft.Win32.RegistryValueKind]::DWord }
+        $script:ReadThrows = $false
+        Mock -ModuleName PowerToys Get-PowerToysDiagnosticData {
+            if ($script:ReadThrows) { throw 'unreadable' }
+            $script:Data
+        }
+    }
+
+    It 'is true for a non-zero value' {
+        Test-PowerToysDiagnosticDataOn | Should-BeTrue
+    }
+
+    It 'is false for zero' {
+        $script:Data.Value = [long]0
+        Test-PowerToysDiagnosticDataOn | Should-BeFalse
+    }
+
+    It 'is false when absent' {
+        $script:Data = @{ Present = $false; Value = [long]0; Kind = [Microsoft.Win32.RegistryValueKind]::Unknown }
+        Test-PowerToysDiagnosticDataOn | Should-BeFalse
+    }
+
+    It 'is false, and does not throw, when the value is unreadable' {
+        $script:ReadThrows = $true
+        Test-PowerToysDiagnosticDataOn | Should-BeFalse
+    }
+}

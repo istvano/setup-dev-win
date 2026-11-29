@@ -45,6 +45,10 @@ Describe 'Invoke-VerifyChecks' {
             [pscustomobject]@{ ExitCode = $script:LinuxExit; Output = @('linux verify line') }
         }
         Mock -ModuleName Verify Get-KernelDmaProtectionState { 'on' }
+        $script:PtSeeded = 'true'
+        $script:PtDiagOn = $false
+        Mock -ModuleName Verify Get-SetupSetting { $script:PtSeeded }
+        Mock -ModuleName Verify Test-PowerToysDiagnosticDataOn { $script:PtDiagOn }
         $script:Missing = @()
         $script:FontOk = $true
         $script:VsCli = 'C:\code.cmd'
@@ -59,6 +63,26 @@ Describe 'Invoke-VerifyChecks' {
             if ($script:ExportFails) { throw 'winget export failed' }
             $script:Installed
         }
+    }
+
+    It 'reports the PowerToys one-time setup as done, informationally' {
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        Test-Line 'INFO PowerToys one-time setup: done' | Should-BeTrue
+        Test-Line 'INFO PowerToys diagnostic data*' | Should-BeFalse
+        @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
+    }
+
+    It 'reports the PowerToys one-time setup as not done yet, without failing' {
+        $script:PtSeeded = $null
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        Test-Line 'INFO PowerToys one-time setup: not done yet (runs with the dotfiles stage once PowerToys is installed)' | Should-BeTrue
+        @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
+    }
+
+    It 'notes diagnostic data only when it is on' {
+        $script:PtDiagOn = $true
+        $null = Invoke-VerifyChecks -Context (New-Ctx)
+        Test-Line 'INFO PowerToys diagnostic data: on (switch it off in PowerToys Settings > General)' | Should-BeTrue
     }
 
     It 'passes every check on a healthy machine' {
