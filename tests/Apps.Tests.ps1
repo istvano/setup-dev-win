@@ -47,7 +47,7 @@ Describe 'catalogue' {
         @{ Profile = 'core'; Ids = @('Microsoft.WindowsTerminal', 'Microsoft.PowerShell', 'Git.Git', 'twpayne.chezmoi') }
         @{ Profile = 'dev'; Ids = @('Microsoft.VisualStudioCode', 'ZedIndustries.Zed') }
         @{ Profile = 'security'; Ids = @('Bitwarden.Bitwarden', 'Henry++.simplewall') }
-        @{ Profile = 'productivity'; Ids = @('Obsidian.Obsidian') }
+        @{ Profile = 'productivity'; Ids = @('Obsidian.Obsidian', 'Microsoft.PowerToys') }
         @{ Profile = 'backup'; Ids = @('restic.restic', 'Rclone.Rclone') }
         @{ Profile = 'productivity-extra'; Ids = @('Google.Chrome', 'Mozilla.Firefox', 'SlackTechnologies.Slack', 'Anthropic.Claude', '9PLM9XGG6VKS', 'OBSProject.OBSStudio', 'mpv.net', 'Tailscale.Tailscale', 'OpenVPNTechnologies.OpenVPN') }
         @{ Profile = 'local-llm'; Ids = @('ElementLabs.LMStudio') }
