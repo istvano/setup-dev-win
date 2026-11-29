@@ -58,9 +58,8 @@ function Test-ClaudePolicySpec {
         [Parameter(Mandatory)][string]$Spec
     )
     if ($Spec -match '@(latest|next|beta|canary|\*)$') { return $false }
-    # A leading scope's @ is not a version separator.
-    $body = if ($Spec.StartsWith('@')) { $Spec.Substring(1) } else { $Spec }
-    return $body.Contains('@')
+    # name@version, where a leading @scope/ is not a version separator.
+    return $Spec -match '^(?:@[^/@]+/)?[^@/][^@]*@[^@]+$'
 }
 
 function Get-ClaudePolicyEntryProblem {
