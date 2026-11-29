@@ -202,7 +202,9 @@ function Invoke-ElevatedScript {
         its app execution alias under %LOCALAPPDATA%\Microsoft\WindowsApps, which
         must exist (verified on the acceptance machine, ADR-019). A declined UAC prompt makes
         Start-Process throw; the error is not caught here and the caller must
-        handle it.
+        handle it. While SETUP_DEV_WIN_NO_ELEVATION is 1 (script/test.ps1 and CI set
+        it for the test suite) it throws before anything else, so a test that forgets
+        to mock this function never raises UAC or writes a system path.
     #>
     [CmdletBinding()]
     [OutputType([int])]
@@ -210,6 +212,9 @@ function Invoke-ElevatedScript {
         [Parameter(Mandatory)][string]$Name,
         [string[]]$ArgumentList = @()
     )
+    if ($env:SETUP_DEV_WIN_NO_ELEVATION -eq '1') {
+        throw 'Elevation is disabled while the test suite runs (SETUP_DEV_WIN_NO_ELEVATION).'
+    }
     $path = Resolve-ElevatedScriptPath -Name $Name
     $hostPath = Get-ElevationHostPath
     $tokens = @('-NoProfile', '-File', $path) + $ArgumentList

@@ -25,8 +25,10 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
       an apply phase would need. Start only when the operator asks.
 - [ ] Phase W6: Hyper-V test harness and lab VM (Pro). Done when the full bootstrap
       passes in the VM.
-- [ ] Phase W7 (both repositories): the LM Studio bridge, Windows-side Claude policy,
-      backup and runbooks. Done when `docs/OPERATIONS.md` is complete.
+- [ ] Phase W7 (both repositories): the LM Studio bridge, backup and runbooks. Done when
+      `docs/OPERATIONS.md` is complete.
+- [ ] Pin rule accepts ranges and other dist-tags (pkg@^1, pkg@rc), as on the Mac; require
+      exact versions in all three repositories.
 
 ## M1 hardening backlog
 

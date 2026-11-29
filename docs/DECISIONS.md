@@ -711,3 +711,58 @@ A problem warns and returns `failed` or `missing-modules`; the stage never fails
 To redo the setup, remove `powertoysSeeded` from `settings` in the state file (its path is
 `Get-StatePath`) and run `script\setup.ps1` again.
 
+
+## ADR-030: Claude Code managed policy: the Mac's catalogue, inherited by WSL
+
+Status: accepted, 2026-11-29; operator decision. Design: `docs/superpowers/specs/2026-11-29-agent-policy-design.md`.
+
+An MCP server is code an agent starts with the user's full privileges, often as an unpinned
+`npx -y pkg@latest`. The Mac closes this with a managed policy (setup-dev-mac ADR-029): Claude
+Code may run only an approved catalogue of MCP servers, each an exact command with a pinned
+version, and no user, project or local setting can widen it. This repository installs the same
+policy for Claude Code on Windows and in the `dev` WSL distro.
+
+Facts (Claude Code documentation, checked 2026-11-29). The Windows file is
+`C:\Program Files\ClaudeCode\managed-settings.json`; the legacy `C:\ProgramData\ClaudeCode\`
+is not read. `allowManagedMcpServersOnly: true` makes the managed `allowedMcpServers` the only
+allowlist; a `serverCommand` entry matches the command and every argument exactly, in order;
+`serverName` is not a security control; an unset allowlist allows everything, `[]` nothing. A
+managed file that exists but is not valid JSON stops Claude Code from starting.
+`wslInheritsWindowsSettings: true` (a key in that file, from Claude Code 2.1.118 per its public
+changelog) makes Claude Code in WSL follow the Windows policy chain and read `/etc/claude-code`
+only when no Windows admin document is present. `/etc/claude-code` is root-writable inside WSL, so
+the Windows file is the real control for `dev`, and `/etc/claude-code` is ignored while it exists.
+
+Decisions:
+
+- `mcp/managed-settings.json` is the declared state: the Mac's three keys and values in the
+  Mac's order, then `wslInheritsWindowsSettings: true`. The six servers and their pins are the
+  Mac's. Each of the three repositories keeps its own copy: no download at setup (ADR-003) and
+  no cross-repository runtime dependency; pins are bumped by hand in all three.
+- An approved catalogue, not `managed-mcp.json`: that file installs servers and takes exclusive
+  control, which would put every server (Slack and Atlassian included) on everywhere.
+- `script/lib/ClaudePolicy.psm1` reads, validates (the Mac's `tests/mcp-policy.sh` rules:
+  `serverCommand` or `serverUrl`, never `serverName`; an explicit version after a resolver, never
+  `@latest|@next|@beta|@canary|@*`) and compares parsed JSON, so key order and whitespace are not
+  drift.
+- A second elevated script, `script/elevated/Set-ClaudePolicy.ps1`. ADR-004 allowlists elevated
+  scripts and `Enable-Features.ps1` was the only one; this is the second. It refuses (exit 2) any
+  source that is not the repository's declared file or does not parse as a JSON object, backs up a
+  different existing target to `managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>` (milliseconds,
+  so two backups in a second do not collide) beside it, creates the directory with the inherited
+  Program Files ACL, writes through a temp file in the same directory and moves it into place, and
+  exits 0 written-or-equal, 1 failure. It also refuses (exit 2) a declared path that is a reparse
+  point (a link). These checks guard against caller mistakes, not against someone who can write
+  the checkout, who could edit the elevated script itself: the trust boundary is the checkout's
+  integrity plus UAC consent, as for `Enable-Features.ps1` (ADR-004).
+- The dotfiles stage stays non-elevated. It validates the declared file first and does not elevate
+  (no UAC prompt) when it has problems; it elevates only when the installed file is absent,
+  differs or is unreadable. A declined prompt or a failure warns and leaves the stage `done`
+  (ADR-024); verify keeps reporting it. `-Plan` calls nothing.
+- Verify has a counted check, `Claude Code managed policy`, with one message per state. It checks
+  only `managed-settings.json`: `managed-settings.d\*.json` drop-ins (merged with the file) and an
+  HKLM registry policy (ranked above the file), both admin-only, can change the effective policy
+  without verify seeing it (Claude Code documentation, checked 2026-11-29).
+
+Rejected: downloading the Mac's file at setup; one generator for all three repositories (couples
+them for a six-line list). Not done: Claude Code itself is not installed here, only its policy.

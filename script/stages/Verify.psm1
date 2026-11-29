@@ -15,6 +15,7 @@ Import-Module (Join-Path $libRoot 'Font.psm1') -Force
 Import-Module (Join-Path $libRoot 'VSCode.psm1') -Force
 Import-Module (Join-Path $libRoot 'TerminalSettings.psm1') -Force
 Import-Module (Join-Path $libRoot 'PowerToys.psm1') -Force
+Import-Module (Join-Path $libRoot 'ClaudePolicy.psm1') -Force
 # No -Force: share the State instance the runner (or verify.ps1) loaded.
 Import-Module (Join-Path $libRoot 'State.psm1')
 
@@ -125,6 +126,17 @@ function Invoke-VerifyChecks {
     $results.Add((Invoke-VerifyCheck -Name 'PowerShell telemetry opt-out' -Check {
                 if ((Get-UserEnvironmentVariable -Name 'POWERSHELL_TELEMETRY_OPTOUT') -ne '1') {
                     'POWERSHELL_TELEMETRY_OPTOUT is not 1 for this user; run pwsh -File script\setup.ps1 -Stage dotfiles.'
+                }
+            }))
+
+    # 4d. The Claude Code managed policy is installed and equals the declared file (ADR-030).
+    $results.Add((Invoke-VerifyCheck -Name 'Claude Code managed policy' -Check {
+                $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
+                switch (Get-ClaudePolicyState) {
+                    'absent' { "not installed; run $hint" }
+                    'differs' { "differs from mcp\managed-settings.json; run $hint" }
+                    'unreadable' { "cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint" }
+                    default { '' }
                 }
             }))
 

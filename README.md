@@ -14,7 +14,8 @@ the Windows-side VS Code extensions. Hardware acceptance of W3 and W4 is open. W
 defaults and hardening are listed in `TASKS.md`. `pwsh -File script\hardening-check.ps1` is a
 read-only security and privacy report with recommendations; nothing is applied (ADR-026).
 `pwsh -File script\browser-profile.ps1 ensure-defaults` creates isolated `personal` and `work`
-browser data roots for Chrome and Firefox (ADR-027).
+browser data roots for Chrome and Firefox (ADR-027). The dotfiles stage also installs the Claude Code managed
+policy (the Mac's pinned MCP catalogue, inherited by WSL; one UAC prompt when it differs, ADR-030).
 
 ## Profiles
 
@@ -49,7 +50,9 @@ After a reboot or a failure, re-run `pwsh -File script\setup.ps1` (or step 4 aga
 stages are idempotent and `-Profiles`, `-DistroRoot` and `-LinuxUser` are remembered.
 Check the result at any time, read-only, with `pwsh -File script\verify.ps1` (exit 0 =
 all good). Expect a few UAC prompts on the first run (Git, enabling Windows features,
-the WSL installer, and any app installer that needs admin); installing PowerShell 7 (the MSIX package) normally raises none.
+the WSL installer, installing the Claude Code managed policy, and any app installer that needs
+admin); installing PowerShell 7 (the MSIX package) normally raises none. Later runs prompt for the
+Claude Code policy only when the installed file is absent or differs.
 See `docs/OPERATIONS.md`.
 
 **When the run finishes, two steps inside `wsl -d dev` are yours:** make zsh your login

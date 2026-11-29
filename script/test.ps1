@@ -94,7 +94,17 @@ if ($havePester) {
     $config.Run.Exit = $false
     $config.Run.PassThru = $true
     $config.Output.Verbosity = 'Normal'
-    $result = Invoke-Pester -Configuration $config
+    # No test may elevate or write a system path: Invoke-ElevatedScript refuses while this is 1,
+    # so a test that forgets to mock it fails instead of raising UAC. Restored afterwards, so
+    # running this gate inside an operator's session does not disable setup there.
+    $savedNoElevation = $env:SETUP_DEV_WIN_NO_ELEVATION
+    $env:SETUP_DEV_WIN_NO_ELEVATION = '1'
+    try {
+        $result = Invoke-Pester -Configuration $config
+    }
+    finally {
+        $env:SETUP_DEV_WIN_NO_ELEVATION = $savedNoElevation
+    }
     if ($result.FailedCount -gt 0 -or $result.Result -ne 'Passed') { $failed = $true }
 }
 

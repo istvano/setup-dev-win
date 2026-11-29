@@ -144,6 +144,43 @@ Describe 'Workflows' {
         $runs | Should-ContainCollection @('run: yamllint --strict .')
     }
 
+    It 'disables elevation in every job that runs Pester (SETUP_DEV_WIN_NO_ELEVATION)' {
+        $checked = [System.Collections.Generic.List[string]]::new()
+        $offenders = foreach ($file in $script:WorkflowFiles) {
+            $lines = @($script:WorkflowLines | Where-Object File -EQ $file.Name | ForEach-Object Text)
+            # Jobs are the two-space keys under the top-level jobs: key.
+            $jobs = [ordered]@{}
+            $current = $null
+            $inJobs = $false
+            foreach ($line in $lines) {
+                if ($line -match '^jobs:\s*$') { $inJobs = $true; continue }
+                if ($line -match '^\S') { $inJobs = $false; $current = $null; continue }
+                if ($inJobs -and $line -match '^  ([A-Za-z0-9_-]+):\s*$') {
+                    $current = $Matches[1]
+                    $jobs[$current] = [System.Collections.Generic.List[string]]::new()
+                    continue
+                }
+                if ($current) { $jobs[$current].Add($line) }
+            }
+            foreach ($name in $jobs.Keys) {
+                $body = @($jobs[$name])
+                if (@($body | Where-Object { $_ -match 'Invoke-Pester|script/test\.ps1' }).Count -eq 0) { continue }
+                $checked.Add("$($file.Name):$name")
+                # The job-level env: block (four spaces), with the variable in it (six spaces).
+                $ok = $false
+                for ($i = 0; $i -lt $body.Count; $i++) {
+                    if ($body[$i] -notmatch '^    env:\s*$') { continue }
+                    for ($j = $i + 1; $j -lt $body.Count -and $body[$j] -match '^      '; $j++) {
+                        if ($body[$j] -match '^      SETUP_DEV_WIN_NO_ELEVATION:\s*''1''\s*$') { $ok = $true }
+                    }
+                }
+                if (-not $ok) { "$($file.Name): job $name runs Pester without SETUP_DEV_WIN_NO_ELEVATION: '1' in its job env" }
+            }
+        }
+        ($checked -contains 'validate.yml:windows') | Should-BeTrue -Because 'the scan must find the windows job (no vacuous pass)'
+        @($offenders) | Should-BeCollection @()
+    }
+
     It 'sets persist-credentials: false on every checkout' {
         $offenders = foreach ($file in $script:WorkflowFiles) {
             $lines = @($script:WorkflowLines | Where-Object File -EQ $file.Name | ForEach-Object Text)
@@ -256,9 +293,37 @@ Describe 'Elevation invariants' {
         }
     }
 
+    It 'script/test.ps1 disables elevation for the Pester run and restores it after' {
+        $text = Get-Content -LiteralPath (Join-Path $script:Root 'script/test.ps1') -Raw
+        $set = $text.IndexOf("`$env:SETUP_DEV_WIN_NO_ELEVATION = '1'")
+        $run = $text.IndexOf('Invoke-Pester -Configuration $config')
+        ($set -ge 0) | Should-BeTrue -Because 'script/test.ps1 must set SETUP_DEV_WIN_NO_ELEVATION to 1'
+        ($run -gt $set) | Should-BeTrue -Because 'the variable must be set before Invoke-Pester runs'
+        $text.Substring($run) | Should-MatchString '(?s)^Invoke-Pester[^\n]*\n\s*\}\s*finally\s*\{[^}]*\$env:SETUP_DEV_WIN_NO_ELEVATION\s*=\s*\$savedNoElevation'
+    }
+
+    It 'every test file that runs the dotfiles or features stage mocks Invoke-ElevatedScript in that module' {
+        $callers = [System.Collections.Generic.List[string]]::new()
+        $offenders = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:Root 'tests') -Filter '*.Tests.ps1' -File) {
+            $code = @(Get-CodeLine -Path $file.FullName)
+            foreach ($stage in 'Dotfiles', 'Features') {
+                # A call passes -Context; Mock, Should-Invoke and Describe names do not.
+                if (@($code | Where-Object { $_ -match "(?<![-\w'])Invoke-${stage}Stage\s+-Context\b" }).Count -eq 0) { continue }
+                $callers.Add("$($file.Name):$stage")
+                if (@($code | Where-Object { $_ -match "^\s*Mock\s+-ModuleName\s+$stage\s+Invoke-ElevatedScript\b" }).Count -eq 0) {
+                    "$($file.Name) runs Invoke-${stage}Stage without Mock -ModuleName $stage Invoke-ElevatedScript"
+                }
+            }
+        }
+        foreach ($expected in 'Dotfiles.Tests.ps1:Dotfiles', 'WslConfig.Tests.ps1:Dotfiles', 'Features.Tests.ps1:Features') {
+            ($callers -contains $expected) | Should-BeTrue -Because "the scan must find $expected (no vacuous pass)"
+        }
+        @($offenders) | Should-BeCollection @()
+    }
+
     It 'every script under script/elevated is allowlisted explicitly' {
         $elevated = @(Get-ChildItem -Path (Join-Path $script:Root 'script/elevated') -File | ForEach-Object Name)
-        $elevated | Should-BeCollection @('Enable-Features.ps1')
+        $elevated | Should-BeCollection @('Enable-Features.ps1', 'Set-ClaudePolicy.ps1')
     }
 }
 

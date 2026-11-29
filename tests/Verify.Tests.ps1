@@ -45,6 +45,8 @@ Describe 'Invoke-VerifyChecks' {
             [pscustomobject]@{ ExitCode = $script:LinuxExit; Output = @('linux verify line') }
         }
         Mock -ModuleName Verify Get-KernelDmaProtectionState { 'on' }
+        $script:PolicyState = 'matches'
+        Mock -ModuleName Verify Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
         $script:PtSeeded = 'true'
         $script:PtDiagOn = $false
         Mock -ModuleName Verify Get-SetupSetting { $script:PtSeeded }
@@ -63,6 +65,39 @@ Describe 'Invoke-VerifyChecks' {
             if ($script:ExportFails) { throw 'winget export failed' }
             $script:Installed
         }
+    }
+
+    It 'passes the Claude Code managed policy check when it matches' {
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeTrue
+    }
+
+    It 'fails the Claude Code managed policy check with the exact reason' {
+        $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
+        $cases = @{
+            absent = "not installed; run $hint"
+            differs = "differs from mcp\managed-settings.json; run $hint"
+            unreadable = "cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint"
+        }
+        foreach ($k in $cases.Keys) {
+            $script:PolicyState = $k
+            $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+            $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+            $c.Count | Should-Be 1
+            $c[0].Ok | Should-BeFalse
+            $c[0].Reason | Should-Be $cases[$k]
+        }
+    }
+
+    It 'fails the Claude Code managed policy check when the declared file is broken' {
+        $script:PolicyState = 'throw'
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'declared file is broken'
     }
 
     It 'reports the PowerToys one-time setup as done, informationally' {
@@ -87,9 +122,9 @@ Describe 'Invoke-VerifyChecks' {
 
     It 'passes every check on a healthy machine' {
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
-        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 9
+        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 10
         (Test-Line 'OK Apps') | Should-BeTrue
         (Test-Line '*linux verify line*') | Should-BeTrue
     }
@@ -293,7 +328,7 @@ Describe 'Invoke-VerifyChecks' {
         Mock -ModuleName Verify Test-WingetPackage { throw "winget list failed for $Id" }
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
         ($r | Where-Object Name -EQ 'Apps').Ok | Should-BeFalse
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
     }
 
     It 'drift: lists installed ids in no profile, minus the allowlist, case-insensitively' {
@@ -347,7 +382,7 @@ Describe 'Invoke-VerifyChecks' {
         $script:Chezmoi = @{ Ok = $false; Output = @('x') }
         $script:LinuxExit = 1
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 9
+        $r.Count | Should-Be 10
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 3
     }
 }

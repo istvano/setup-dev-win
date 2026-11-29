@@ -36,7 +36,7 @@ the default (ADR-015).
 | preflight | edition, build, data volume, Documents not redirected, virtualization, Kernel DMA state | none |
 | features | enable `VirtualMachinePlatform` (Hyper-V only with `lab` on Pro, refused on Home); state read via CIM | one UAC prompt from this repo (`script/elevated/`); `wsl --install`/`--update` raise their own |
 | apps | install the missing packages of the selected profiles with winget, the per-user Nerd Font and the Windows-side VS Code extensions of `vscode/extensions.list` (ADR-020, ADR-021, ADR-022, ADR-025); adopts apps already installed; runs on every pass | none from this repository; installers raise their own UAC prompts; never elevates, and the runner refuses an elevated run |
-| dotfiles | latest chezmoi when none is present, apply `.wslconfig` and the PowerShell profile (a differing file is backed up first), offer `wsl --shutdown`, set `POWERSHELL_TELEMETRY_OPTOUT=1`, merge the declared Windows Terminal settings (ADR-024); runs on every pass | refuses to run elevated |
+| dotfiles | latest chezmoi when none is present, apply `.wslconfig` and the PowerShell profile (a differing file is backed up first), offer `wsl --shutdown`, set `POWERSHELL_TELEMETRY_OPTOUT=1`, merge the declared Windows Terminal settings (ADR-024), install the Claude Code managed policy `mcp\managed-settings.json` as `C:\Program Files\ClaudeCode\managed-settings.json` when it is absent or differs (a different file is backed up first; ADR-030); runs on every pass | refuses to run elevated; raises one UAC prompt, from this repository (`script/elevated/Set-ClaudePolicy.ps1`), only when the Claude Code policy is absent or differs |
 | wsl | image resolved from Microsoft's manifest, cached in `<root>\cache`, SHA256-verified; install `dev`, default user, password, handoff to the Linux repo | none |
 | verify | read-only checks, always run (see OPERATIONS), including the Apps check and an informational drift line | none |
 
@@ -57,8 +57,9 @@ features stage prints after a failure (ADR-010). With the MSIX PowerShell these 
 
 UAC prompts on a first run, by source: the Git installer (README step 2, before this
 repository runs); app installers that need admin, through winget (the apps stage never
-elevates); `Enable-Features.ps1` (the only elevation this repository performs,
-through `script/elevated/`, which enables features with the native `dism.exe`, not
+elevates); `Set-ClaudePolicy.ps1` (writes the Claude Code managed policy, ADR-030, only
+when it differs) and `Enable-Features.ps1` (the two elevations this repository performs,
+through `script/elevated/`; the second enables features with the native `dism.exe`, not
 the DISM cmdlets that fail in MSIX pwsh, ADR-017, and in the same elevated run installs
 and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018). The PowerShell install is the per-user MSIX package and
 normally raises none. The repository itself elevates only through `script/elevated/`
@@ -109,4 +110,9 @@ rows are planned (`TASKS.md`).
 `script/test.ps1` runs PSScriptAnalyzer (any Error or Warning fails), a formatting
 check with `Invoke-Formatter`, then Pester 6. Modules are imported by the exact
 versions in `tests/tool-versions.psd1`. A missing module is a loud SKIP, or a failure
-under `-RequireLinters` / `REQUIRE_LINTERS=1`.
+under `-RequireLinters` / `REQUIRE_LINTERS=1`. Pester runs with
+`SETUP_DEV_WIN_NO_ELEVATION=1` (set by the gate and restored after it, and set for the whole
+Windows CI job): `Invoke-ElevatedScript` then throws before anything else, so a test that forgets
+to mock it fails instead of raising UAC or writing a system path. A test that runs the dotfiles or
+features stage must mock `Invoke-ElevatedScript` in that module; `tests/Repo.Tests.ps1` checks
+both. Never set the variable outside the test suite: setup's elevated steps refuse under it.
