@@ -26,7 +26,7 @@ Default: `core,dev,security,productivity`.
 | core | yes | Windows Terminal, PowerShell, Git, chezmoi, JetBrainsMono Nerd Font Mono |
 | dev | yes | Visual Studio Code, Zed |
 | security | yes | Bitwarden, simplewall |
-| productivity | yes | Obsidian |
+| productivity | yes | Obsidian, PowerToys |
 | backup | no | restic, rclone |
 | productivity-extra | no | Chrome, Firefox, Slack, Claude, ChatGPT (Microsoft Store), OBS Studio, mpv.net, Tailscale, OpenVPN |
 | local-llm | no | LM Studio |

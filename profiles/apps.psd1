@@ -28,6 +28,7 @@
         )
         productivity = @(
             @{ Id = 'Obsidian.Obsidian'; Name = 'Obsidian' }
+            @{ Id = 'Microsoft.PowerToys'; Name = 'PowerToys' }
         )
         backup = @(
             @{ Id = 'restic.restic'; Name = 'restic' }

@@ -103,7 +103,7 @@ Things to expect:
 | core | yes | `Microsoft.WindowsTerminal`, `Microsoft.PowerShell`, `Git.Git`, `twpayne.chezmoi`, plus the font |
 | dev | yes | `Microsoft.VisualStudioCode`, `ZedIndustries.Zed` |
 | security | yes | `Bitwarden.Bitwarden`, `Henry++.simplewall` |
-| productivity | yes | `Obsidian.Obsidian` |
+| productivity | yes | `Obsidian.Obsidian`, `Microsoft.PowerToys` |
 | backup | no | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |

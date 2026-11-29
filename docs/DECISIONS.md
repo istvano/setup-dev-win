@@ -446,7 +446,7 @@ Eight profiles, in catalogue order: `core`, `dev`, `security`, `productivity`, `
 `productivity-extra`, `local-llm`, `lab` (no packages; Hyper-V only, Pro only). The
 default set is `core,dev,security,productivity`; `core` is always included. `backup`
 (restic, rclone) is opt-in by operator decision, not part of the default. The default
-set is capped at 40 entries (9 packages today: core 4, dev 2, security 2, productivity 1, plus the font) so the baseline stays reviewable.
+set is capped at 40 entries (10 packages today: core 4, dev 2, security 2, productivity 2, plus the font) so the baseline stays reviewable.
 `productivity-extra` holds Chrome, Firefox, Slack, Claude, ChatGPT (Store source, ADR-023), OBS Studio, mpv.net,
 Tailscale and OpenVPN. Firefox is the regular `Mozilla.Firefox`, not the Developer
 Edition (operator decision). Hand-installed apps are adopted (ADR-020).
