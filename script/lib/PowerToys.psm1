@@ -22,33 +22,47 @@ $script:CliName = 'PowerToys.Settings.CLI.exe'
 $script:DiagnosticKey = 'HKCU:\Software\Classes\PowerToys'
 $script:DiagnosticValueName = 'AllowDataDiagnostics'
 
-function Get-PowerToysCliPath {
-    # Internal, mockable. PowerToys.Settings.CLI.exe: PATH first, then the per-user install,
-    # then the machine-wide one (right after an install this session's PATH is stale, and
-    # either scope may be used); $null when PowerToys is not installed.
+function Get-PowerToysInstallFolder {
+    # Internal. The install folders, in order: per-user, then machine-wide.
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    $found = Get-Command -Name $script:CliName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found) { return [string]$found.Source }
     foreach ($root in @($env:LOCALAPPDATA, $env:ProgramFiles)) {
-        if (-not $root) { continue }
-        $candidate = Join-Path -Path $root -ChildPath 'PowerToys' -AdditionalChildPath 'bin', $script:CliName
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        if ($root) { Join-Path -Path $root -ChildPath 'PowerToys' }
+    }
+}
+
+function Get-PowerToysExePath {
+    # Internal, mockable. PowerToys.exe from an install folder (per-user first), never from
+    # wherever PATH finds the CLI: a shim, link or copy on PATH says nothing about where
+    # PowerToys.exe is. $null when neither install folder holds it.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    foreach ($folder in @(Get-PowerToysInstallFolder)) {
+        $exe = Join-Path -Path $folder -ChildPath 'PowerToys.exe'
+        if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
     }
     return $null
 }
 
-function Get-PowerToysExePath {
-    # Internal, mockable. PowerToys.exe, in the install folder above the CLI's bin folder; $null when absent.
+function Get-PowerToysCliPath {
+    # Internal, mockable. PowerToys.Settings.CLI.exe: the bin folder of the install that holds
+    # PowerToys.exe first, then the per-user and machine-wide bin folders, and PATH last (right
+    # after an install this session's PATH is stale). $null when PowerToys is not installed.
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    $cli = Get-PowerToysCliPath
-    if (-not $cli) { return $null }
-    $install = Split-Path -Parent (Split-Path -Parent $cli)
-    $exe = Join-Path -Path $install -ChildPath 'PowerToys.exe'
-    if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+    $folders = [System.Collections.Generic.List[string]]::new()
+    $exe = Get-PowerToysExePath
+    if ($exe) { $folders.Add((Split-Path -Parent $exe)) }
+    foreach ($folder in @(Get-PowerToysInstallFolder)) { $folders.Add($folder) }
+    foreach ($folder in $folders) {
+        $candidate = Join-Path -Path $folder -ChildPath 'bin' -AdditionalChildPath $script:CliName
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    $found = Get-Command -Name $script:CliName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return [string]$found.Source }
     return $null
 }
 
@@ -163,6 +177,9 @@ function Stop-PowerToysForSettings {
             Stop-Process -Id @($left | ForEach-Object { $_.Id }) -ErrorAction SilentlyContinue
         }
     }
+    # One last look: a runner that exited just after the final poll is closed, not running,
+    # so the caller must know to start it again.
+    if (@(Get-PowerToysProcess).Count -eq 0) { return $true }
     throw "PowerToys is still running $TimeoutSeconds seconds after it was asked to close. Quit it from its tray icon and run setup again."
 }
 
@@ -176,9 +193,14 @@ function Get-PowerToysDiagnosticData {
     $absent = @{ Present = $false; Value = [long]0; Kind = [Microsoft.Win32.RegistryValueKind]::Unknown }
     $key = Get-Item -LiteralPath $script:DiagnosticKey -ErrorAction SilentlyContinue
     if ($null -eq $key) { return $absent }
-    if (@($key.GetValueNames()) -notcontains $script:DiagnosticValueName) { return $absent }
-    $kind = [Microsoft.Win32.RegistryValueKind]$key.GetValueKind($script:DiagnosticValueName)
-    $raw = $key.GetValue($script:DiagnosticValueName)
+    try {
+        if (@($key.GetValueNames()) -notcontains $script:DiagnosticValueName) { return $absent }
+        $kind = [Microsoft.Win32.RegistryValueKind]$key.GetValueKind($script:DiagnosticValueName)
+        $raw = $key.GetValue($script:DiagnosticValueName)
+    }
+    finally {
+        if ($key -is [System.IDisposable]) { $key.Dispose() }
+    }
     $number = [long]0
     if ($kind -in @([Microsoft.Win32.RegistryValueKind]::DWord, [Microsoft.Win32.RegistryValueKind]::QWord)) {
         $number = [long]$raw
@@ -194,19 +216,20 @@ function Get-PowerToysDiagnosticData {
 
 function Disable-PowerToysDiagnosticData {
     # Internal. Writes 0 with the existing value kind when the value is present and non-zero
-    # and returns $true; otherwise writes nothing, creates nothing and returns $false.
+    # and returns $true; otherwise writes nothing, creates nothing and returns $false. Data is
+    # a Get-PowerToysDiagnosticData result already read (and so validated); read when omitted.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Diagnostic data is PowerToys'' own name for the setting.')]
     [CmdletBinding()]
     [OutputType([bool])]
-    param()
-    $data = Get-PowerToysDiagnosticData
-    if (-not $data.Present -or $data.Value -eq 0) { return $false }
-    $zero = switch ($data.Kind) {
+    param([hashtable]$Data)
+    $current = if ($PSBoundParameters.ContainsKey('Data')) { $Data } else { Get-PowerToysDiagnosticData }
+    if (-not $current.Present -or $current.Value -eq 0) { return $false }
+    $zero = switch ($current.Kind) {
         ([Microsoft.Win32.RegistryValueKind]::DWord) { [int]0 }
         ([Microsoft.Win32.RegistryValueKind]::QWord) { [long]0 }
         default { '0' }
     }
-    Set-ItemProperty -LiteralPath $script:DiagnosticKey -Name $script:DiagnosticValueName -Value $zero -Type $data.Kind
+    Set-ItemProperty -LiteralPath $script:DiagnosticKey -Name $script:DiagnosticValueName -Value $zero -Type $current.Kind
     return $true
 }
 
@@ -229,37 +252,60 @@ function Initialize-PowerToys {
     .SYNOPSIS
         Sets PowerToys up once: Awake, Hosts File Editor and FancyZones on, every other utility off, diagnostic data off.
     .DESCRIPTION
-        Does nothing when the state file records powertoysSeeded or when PowerToys is not
-        installed. Otherwise reads the Settings CLI's list --json; when it does not list
-        all of Awake, FancyZones and Hosts, warns and changes nothing. Then backs up
-        settings.json, closes PowerToys if it is running (a PowerToys that will not close
-        stops the step), disables every enabled module outside the keep set and enables
-        the keep modules that are off, sets AllowDataDiagnostics to 0 only when it is
-        present and on, and starts PowerToys again if it was running. powertoysSeeded is
-        recorded only when every step succeeded; any problem warns and records nothing,
-        so the next setup run retries. Runs non-elevated; writes no Group Policy key.
+        Never throws: every problem is a warning and a return value, and only 'seeded'
+        records anything. In order:
+        1. The state file is read; when it records powertoysSeeded the result is
+           already-done, and an unreadable state file is failed with nothing changed.
+        2. -Plan describes the step and returns planned.
+        3. No Settings CLI: not-installed. No PowerToys.exe in an install folder (so
+           PowerToys could not be started again once closed): failed, nothing changed.
+        4. Everything is read and validated before any change: the CLI's list --json
+           (a keep module it does not list is missing-modules, nothing changed) and the
+           AllowDataDiagnostics value (unreadable or an unsupported kind is failed,
+           nothing changed).
+        5. Only when some module must be disabled or enabled: settings.json is backed
+           up, PowerToys is closed if running (one that will not close is failed),
+           every enabled module outside the keep set is disabled and every keep module
+           that is off is enabled; the first failing call stops the changes.
+        6. AllowDataDiagnostics is set to 0, with its own kind, only when present and on.
+        7. PowerToys is started again if it was closed, whatever happened in 5 and 6.
+        8. powertoysSeeded is recorded, and the result is seeded.
+        Runs non-elevated; writes no Group Policy key.
     .PARAMETER Plan
-        Describe what would happen; call neither the Settings CLI, the process nor the
-        registry. Returns already-done when recorded, else seeded (what a run aims for).
+        Describe what would happen and return planned (or already-done when recorded);
+        call neither the Settings CLI, the process nor the registry.
     .OUTPUTS
-        already-done, not-installed, seeded, missing-modules or failed.
+        Exactly one of: already-done, planned, not-installed, missing-modules, failed, seeded.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'PowerToys is the product name.')]
     [CmdletBinding()]
     [OutputType([string])]
     param([switch]$Plan)
 
-    if ((Get-SetupSetting -Name 'powertoysSeeded') -eq 'true') { return 'already-done' }
+    try {
+        $recorded = Get-SetupSetting -Name 'powertoysSeeded'
+    }
+    catch {
+        Write-Warn "PowerToys setup skipped: the state file could not be read ($($_.Exception.Message)); PowerToys left unchanged."
+        return 'failed'
+    }
+    if ($recorded -eq 'true') { return 'already-done' }
     if ($Plan) {
         Write-Info 'Would set PowerToys up once, when it is installed: back up its settings.json, close it, turn Awake, Hosts File Editor and FancyZones on and every other utility off through its Settings CLI, set diagnostic data to 0 only if it is on, start it again, then record powertoysSeeded.'
-        return 'seeded'
+        return 'planned'
     }
-    $cli = Get-PowerToysCliPath
-    if (-not $cli) { return 'not-installed' }
 
     $wasRunning = $false
+    $exe = $null
     $result = 'seeded'
     try {
+        $cli = Get-PowerToysCliPath
+        if (-not $cli) { return 'not-installed' }
+        $exe = Get-PowerToysExePath
+        if (-not $exe) {
+            Write-Warn 'PowerToys.exe not found in its install folder; PowerToys left unchanged.'
+            return 'failed'
+        }
         $state = Get-PowerToysModuleState -CliPath $cli
         $changes = Get-PowerToysModulePlan -State $state -Keep $script:KeepModules
         if ($changes.Missing.Count -gt 0) {
@@ -267,22 +313,25 @@ function Initialize-PowerToys {
             Write-Warn "PowerToys does not list $($changes.Missing -join ', '); left unchanged. Its modules: $listed"
             return 'missing-modules'
         }
-        $null = Backup-PowerToysSettingsFile
-        $wasRunning = Stop-PowerToysForSettings
+        $diagnostic = Get-PowerToysDiagnosticData
         $actions = [System.Collections.Generic.List[string[]]]::new()
         foreach ($module in $changes.Disable) { $actions.Add([string[]]@('disable', $module)) }
         foreach ($module in $changes.Enable) { $actions.Add([string[]]@('enable', $module)) }
-        foreach ($action in $actions) {
-            try {
-                $null = Invoke-Native -FilePath $cli -ArgumentList $action
-            }
-            catch {
-                Write-Warn "PowerToys: could not $($action[0]) $($action[1]); nothing recorded, the next setup run retries."
-                $result = 'failed'
-                break
+        if ($actions.Count -gt 0) {
+            $null = Backup-PowerToysSettingsFile
+            $wasRunning = Stop-PowerToysForSettings
+            foreach ($action in $actions) {
+                try {
+                    $null = Invoke-Native -FilePath $cli -ArgumentList $action
+                }
+                catch {
+                    Write-Warn "PowerToys: could not $($action[0]) $($action[1]); nothing recorded, the next setup run retries."
+                    $result = 'failed'
+                    break
+                }
             }
         }
-        if ($result -eq 'seeded' -and (Disable-PowerToysDiagnosticData)) {
+        if ($result -eq 'seeded' -and (Disable-PowerToysDiagnosticData -Data $diagnostic)) {
             Write-Info 'PowerToys diagnostic data was on; it is now off.'
         }
     }
@@ -293,8 +342,6 @@ function Initialize-PowerToys {
 
     if ($wasRunning) {
         try {
-            $exe = Get-PowerToysExePath
-            if (-not $exe) { throw 'PowerToys.exe was not found beside its Settings CLI.' }
             Start-Process -FilePath $exe
         }
         catch {
