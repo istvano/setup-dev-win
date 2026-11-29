@@ -478,6 +478,35 @@ checked against the vendor's current documentation the line says "verify".
   few days of answering prompts. It is the one outbound firewall here (the Mac's LuLu
   role); do not run another beside it.
 
+### PowerToys
+
+`Microsoft.PowerToys`, `productivity` (ADR-029).
+
+The first dotfiles-stage run after PowerToys is installed sets it up once: Awake, Hosts
+File Editor and FancyZones on, every other utility off, diagnostic data off if it was on.
+It backs up `%LOCALAPPDATA%\Microsoft\PowerToys\settings.json`, closes PowerToys, uses its
+Settings CLI and starts it again. Awake starts passive. Until PowerToys is installed the
+stage says so and tries again on the next run.
+
+Nothing is enforced afterwards: switch any utility on or off in PowerToys Settings and
+later runs leave it alone. To redo the setup, remove `powertoysSeeded` from `settings` in
+the state file (the path `Get-StatePath` prints) and run `script\setup.ps1`.
+
+Acceptance, on a machine with PowerToys installed (mark `[x]` with the date when observed):
+
+- [ ] PowerToys installs from the `productivity` profile.
+- [ ] After the first run, PowerToys Settings shows only Awake, Hosts File Editor and
+      FancyZones on, and Awake is off (passive) in the tray.
+- [ ] Switching another utility on, then running `script\setup.ps1` again, leaves it on.
+- [ ] `script\verify.ps1` prints `INFO PowerToys one-time setup: done`.
+- [ ] PowerToys is closed cleanly enough: it exits, or is ended by `Stop-Process` after
+      about 10 seconds, and starts again afterwards.
+- [ ] Its utility child processes are gone before the Settings CLI runs.
+- [ ] A PowerToys running elevated gives the timeout warning, is left as it was, and
+      nothing is recorded.
+- [ ] On a machine where nothing needs changing, `AllowDataDiagnostics` written to 1 while
+      PowerToys runs is set to 0, and stays 0 after PowerToys restarts.
+
 ### Hardware security keys
 
 - A FIDO2 key (YubiKey or equivalent) as a second factor on the accounts that matter:

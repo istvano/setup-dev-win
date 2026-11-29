@@ -214,6 +214,29 @@ function Get-PowerToysDiagnosticData {
     return @{ Present = $true; Value = $number; Kind = $kind }
 }
 
+function Test-PowerToysDiagnosticDataOn {
+    <#
+    .SYNOPSIS
+        Whether PowerToys diagnostic data is on: AllowDataDiagnostics present and non-zero.
+    .DESCRIPTION
+        Read-only and never throws: an absent value, zero, or a value that cannot be read or
+        interpreted is $false (off is the default since v0.86). Used by verify.
+    .OUTPUTS
+        [bool]
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Diagnostic data is PowerToys'' own name for the setting.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    try {
+        $data = Get-PowerToysDiagnosticData
+        return [bool]($data.Present -and $data.Value -ne 0)
+    }
+    catch {
+        return $false
+    }
+}
+
 function Disable-PowerToysDiagnosticData {
     # Internal. Writes 0 with the existing value kind when the value is present and non-zero
     # and returns $true; otherwise writes nothing, creates nothing and returns $false. Data is
@@ -362,4 +385,4 @@ function Initialize-PowerToys {
     return 'seeded'
 }
 
-Export-ModuleMember -Function Get-PowerToysModulePlan, Initialize-PowerToys
+Export-ModuleMember -Function Get-PowerToysModulePlan, Initialize-PowerToys, Test-PowerToysDiagnosticDataOn
