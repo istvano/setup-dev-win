@@ -45,6 +45,8 @@ Describe 'Invoke-VerifyChecks' {
             [pscustomobject]@{ ExitCode = $script:LinuxExit; Output = @('linux verify line') }
         }
         Mock -ModuleName Verify Get-KernelDmaProtectionState { 'on' }
+        $script:PolicyState = 'matches'
+        Mock -ModuleName Verify Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
         $script:PtSeeded = 'true'
         $script:PtDiagOn = $false
         Mock -ModuleName Verify Get-SetupSetting { $script:PtSeeded }
@@ -63,6 +65,39 @@ Describe 'Invoke-VerifyChecks' {
             if ($script:ExportFails) { throw 'winget export failed' }
             $script:Installed
         }
+    }
+
+    It 'passes the Claude Code managed policy check when it matches' {
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeTrue
+    }
+
+    It 'fails the Claude Code managed policy check with the exact reason' {
+        $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
+        $cases = @{
+            absent     = "not installed; run $hint"
+            differs    = "differs from mcp\managed-settings.json; run $hint"
+            unreadable = "is not valid JSON: Claude Code will not start until it is fixed; run $hint"
+        }
+        foreach ($k in $cases.Keys) {
+            $script:PolicyState = $k
+            $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+            $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+            $c.Count | Should-Be 1
+            $c[0].Ok | Should-BeFalse
+            $c[0].Reason | Should-Be $cases[$k]
+        }
+    }
+
+    It 'fails the Claude Code managed policy check when the declared file is broken' {
+        $script:PolicyState = 'throw'
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'declared file is broken'
     }
 
     It 'reports the PowerToys one-time setup as done, informationally' {
