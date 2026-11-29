@@ -17,7 +17,8 @@
 
     An installed file whose parsed JSON equals the source is left alone. A different
     one (including one that is not valid JSON) is first copied to
-    managed-settings.json.backup.<UTC yyyyMMddTHHmmssZ> beside it. The directory is
+    managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ> beside it; an existing
+    backup is never overwritten (that is a failure, exit 1). The directory is
     created when absent and keeps the ACL it inherits from Program Files; no ACL is
     edited. The write is atomic: a temp file in the same directory, then a move.
 
@@ -118,6 +119,14 @@ function ConvertTo-PolicyCanonicalJson {
     return [string](ConvertTo-Json -InputObject $Value -Compress)
 }
 
+function Get-PolicyBackupStamp {
+    # UTC, to the millisecond, so two replacements in one second get different backups. Mockable.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    [datetime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Move-PolicyFile {
     # The one replace of the target: a same-directory move, overwriting. Mockable.
     [CmdletBinding()]
@@ -181,8 +190,8 @@ function Invoke-PolicyRequest {
             Write-ElevatedLine -Level info -Message "$target is already up to date."
             return 0
         }
-        $stamp = [datetime]::UtcNow.ToString('yyyyMMddTHHmmssZ', [System.Globalization.CultureInfo]::InvariantCulture)
-        $backup = "$target.backup.$stamp"
+        $backup = "$target.backup.$(Get-PolicyBackupStamp)"
+        # overwrite: $false, so an earlier backup is never replaced.
         [System.IO.File]::Copy($target, $backup, $false)
         Write-ElevatedLine -Level warn -Message "Replacing $target; the previous file is kept as $backup."
     }

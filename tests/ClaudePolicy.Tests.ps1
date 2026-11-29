@@ -279,7 +279,10 @@ Describe 'Set-ClaudePolicy.ps1' {
 
     BeforeEach {
         # The dot-sourced script reads the log path; the target path comes from a function
-        # that is mocked here, so nothing is ever written under Program Files.
+        # that is mocked here, so nothing is ever written under Program Files. ProgramFiles
+        # also points at TestDrive, in case a later edit builds the target inline.
+        $script:SavedProgramFiles = $env:ProgramFiles
+        $env:ProgramFiles = Join-Path $TestDrive 'pf-writer'
         $script:ElevatedLogPath = Join-Path $TestDrive "elevated-$([guid]::NewGuid().ToString('N')).log"
         $script:PolicyDir = Join-Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) 'ClaudeCode'
         $script:PolicyTarget = Join-Path $script:PolicyDir 'managed-settings.json'
@@ -295,6 +298,7 @@ Describe 'Set-ClaudePolicy.ps1' {
             [System.IO.File]::WriteAllText($script:PolicyTarget, $Text)
         }
     }
+    AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
 
     It 'refuses a -Source that is a copy of the declared file elsewhere, and writes nothing' {
         $copy = Join-Path $TestDrive "copy-$([guid]::NewGuid().ToString('N')).json"
@@ -361,7 +365,7 @@ Describe 'Set-ClaudePolicy.ps1' {
         $names = Get-PolicyDirName
         $names.Count | Should-Be 2
         $names[0] | Should-Be 'managed-settings.json'
-        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.\d{8}T\d{6}Z$'
+        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.\d{8}T\d{9}Z$'
         [System.IO.File]::ReadAllText((Join-Path $script:PolicyDir $names[1])) | Should-Be $original
         (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString "*``[warn``] *$($names[1])*"
     }
@@ -404,7 +408,18 @@ Describe 'Set-ClaudePolicy.ps1' {
         [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be '{ "operator": "hand-written" }'
         $names = Get-PolicyDirName
         $names.Count | Should-Be 2
-        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.'
+        $names[1] | Should-MatchString '^managed-settings\.json\.backup\.\d{8}T\d{9}Z$'
+    }
+
+    It 'never overwrites an existing backup: exits 1 and keeps both files' {
+        Write-ExistingTarget -Text '{ "operator": "hand-written" }'
+        Mock Get-PolicyBackupStamp { '20261129T120000000Z' }
+        $backup = "$($script:PolicyTarget).backup.20261129T120000000Z"
+        [System.IO.File]::WriteAllText($backup, 'earlier backup')
+        Invoke-ElevatedMain -Source $script:Declared | Should-Be 1
+        [System.IO.File]::ReadAllText($backup) | Should-Be 'earlier backup'
+        [System.IO.File]::ReadAllText($script:PolicyTarget) | Should-Be '{ "operator": "hand-written" }'
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *'
     }
 
     It 'a file where the directory should be exits 1 and logs [fail]' {
@@ -435,18 +450,28 @@ Describe 'Set-ClaudePolicy.ps1' {
     It 'run as a script with another -Source, exits 2 and logs under LOCALAPPDATA' {
         # Only a refusal runs in a child process: it returns before the target is named. A
         # child's ProgramFiles cannot be redirected (Windows recomputes it for every new
-        # process), so a child that got further would write to the real Program Files.
+        # process), so a child that got further would write to the real Program Files. The
+        # script therefore runs from a fake repository whose declared file is a JSON array:
+        # if the -Source check regressed, the parse refusal (exit 2) still stops it before
+        # the target is named, and the 'Refusing -Source' assertions below fail.
         $pwsh = [Environment]::ProcessPath
         $id = [guid]::NewGuid().ToString('N')
         $local = Join-Path $TestDrive "local-$id"
         $copy = Join-Path $TestDrive "copy-$id.json"
         Copy-Item -LiteralPath $script:Declared -Destination $copy
+        $fakeRepo = Join-Path $TestDrive "repo-$id"
+        $fakeElevated = Join-Path (Join-Path $fakeRepo 'script') 'elevated'
+        New-Item -ItemType Directory -Path $fakeElevated | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $fakeRepo 'mcp') | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path (Join-Path $fakeRepo 'mcp') 'managed-settings.json'), '[1, 2]')
+        $fakeScript = Join-Path $fakeElevated 'Set-ClaudePolicy.ps1'
+        Copy-Item -LiteralPath $script:ElevatedScript -Destination $fakeScript
         $savedLocal = $env:LOCALAPPDATA
         # The child must run main, so the NO_MAIN guard set for dot-sourcing is cleared for it.
         Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN
         $env:LOCALAPPDATA = $local
         $PSNativeCommandUseErrorActionPreference = $false
-        try { $output = & $pwsh -NoLogo -NoProfile -File $script:ElevatedScript -Source $copy 2>&1 }
+        try { $output = & $pwsh -NoLogo -NoProfile -File $fakeScript -Source $copy 2>&1 }
         finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:LOCALAPPDATA = $savedLocal }
         $LASTEXITCODE | Should-Be 2
         ($output -join ' ') | Should-BeLikeString '*Refusing -Source*'
