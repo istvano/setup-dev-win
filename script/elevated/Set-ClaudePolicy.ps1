@@ -70,7 +70,8 @@ function Get-PolicyDeclaredPath {
 }
 
 function Get-PolicyTargetPath {
-    # The installed policy. Tests mock this (or point ProgramFiles at a test directory).
+    # The installed policy. Tests mock this or change ProgramFiles in their own process; a child
+    # process cannot be redirected that way (Windows recomputes ProgramFiles for each process).
     [CmdletBinding()]
     [OutputType([string])]
     param()

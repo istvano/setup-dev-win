@@ -432,43 +432,51 @@ Describe 'Set-ClaudePolicy.ps1' {
         ($text -match '(?mi)^#Requires\s+-Modules') | Should-BeFalse
     }
 
-    It 'run as a script with the declared file, writes under ProgramFiles and exits 0' {
+    It 'run as a script with another -Source, exits 2 and logs under LOCALAPPDATA' {
+        # Only a refusal runs in a child process: it returns before the target is named. A
+        # child's ProgramFiles cannot be redirected (Windows recomputes it for every new
+        # process), so a child that got further would write to the real Program Files.
         $pwsh = [Environment]::ProcessPath
         $id = [guid]::NewGuid().ToString('N')
-        $pf = Join-Path $TestDrive "pf-$id"
-        $local = Join-Path $TestDrive "local-$id"
-        $savedPf = $env:ProgramFiles
-        $savedLocal = $env:LOCALAPPDATA
-        # The child must run main, so the NO_MAIN guard set for dot-sourcing is cleared for it.
-        Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN
-        $env:ProgramFiles = $pf
-        $env:LOCALAPPDATA = $local
-        $PSNativeCommandUseErrorActionPreference = $false
-        try { $output = & $pwsh -NoLogo -NoProfile -File $script:ElevatedScript -Source $script:Declared 2>&1 }
-        finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:ProgramFiles = $savedPf; $env:LOCALAPPDATA = $savedLocal }
-        $LASTEXITCODE | Should-Be 0 -Because ($output -join ' ')
-        $written = Join-Path (Join-Path $pf 'ClaudeCode') 'managed-settings.json'
-        [System.IO.File]::ReadAllText($written) | Should-Be $script:DeclaredText
-    }
-
-    It 'run as a script with another -Source, exits 2, logs under LOCALAPPDATA and writes nothing' {
-        $pwsh = [Environment]::ProcessPath
-        $id = [guid]::NewGuid().ToString('N')
-        $pf = Join-Path $TestDrive "pf-$id"
         $local = Join-Path $TestDrive "local-$id"
         $copy = Join-Path $TestDrive "copy-$id.json"
         Copy-Item -LiteralPath $script:Declared -Destination $copy
-        $savedPf = $env:ProgramFiles
         $savedLocal = $env:LOCALAPPDATA
+        # The child must run main, so the NO_MAIN guard set for dot-sourcing is cleared for it.
         Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN
-        $env:ProgramFiles = $pf
         $env:LOCALAPPDATA = $local
         $PSNativeCommandUseErrorActionPreference = $false
         try { $output = & $pwsh -NoLogo -NoProfile -File $script:ElevatedScript -Source $copy 2>&1 }
-        finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:ProgramFiles = $savedPf; $env:LOCALAPPDATA = $savedLocal }
+        finally { $env:SETUP_DEV_WIN_NO_MAIN = '1'; $env:LOCALAPPDATA = $savedLocal }
         $LASTEXITCODE | Should-Be 2
         ($output -join ' ') | Should-BeLikeString '*Refusing -Source*'
-        Test-Path -LiteralPath $pf | Should-BeFalse
         (Get-Content -LiteralPath (Join-Path $local 'setup-dev-win/elevated.log') -Raw) | Should-BeLikeString '*`[fail`] Refusing -Source*'
+    }
+}
+
+Describe 'Set-ClaudePolicy.ps1 target path' {
+    # The real Get-PolicyTargetPath, unmocked; ProgramFiles is changed in this process only.
+    BeforeAll {
+        $env:SETUP_DEV_WIN_NO_MAIN = '1'
+        . (Join-Path $script:Root 'script/elevated/Set-ClaudePolicy.ps1')
+    }
+    AfterAll { Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN -ErrorAction SilentlyContinue }
+    BeforeEach { $script:SavedProgramFiles = $env:ProgramFiles }
+    AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
+
+    It 'is ClaudeCode\managed-settings.json under ProgramFiles, the same as the module' {
+        $env:ProgramFiles = Join-Path $TestDrive 'pf'
+        $expected = Join-Path (Join-Path (Join-Path $TestDrive 'pf') 'ClaudeCode') 'managed-settings.json'
+        Get-PolicyTargetPath | Should-Be $expected
+        Get-ClaudePolicyTargetPath | Should-Be $expected
+    }
+
+    It 'throws when ProgramFiles is not set' {
+        Remove-Item Env:\ProgramFiles -ErrorAction SilentlyContinue
+        { Get-PolicyTargetPath } | Should-Throw -ExceptionMessage '*ProgramFiles*'
+    }
+
+    It 'names the repository declared file, the same as the module' {
+        Get-PolicyDeclaredPath | Should-Be (Get-ClaudePolicyDeclaredPath)
     }
 }
