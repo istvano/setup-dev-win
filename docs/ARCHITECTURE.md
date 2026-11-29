@@ -110,4 +110,9 @@ rows are planned (`TASKS.md`).
 `script/test.ps1` runs PSScriptAnalyzer (any Error or Warning fails), a formatting
 check with `Invoke-Formatter`, then Pester 6. Modules are imported by the exact
 versions in `tests/tool-versions.psd1`. A missing module is a loud SKIP, or a failure
-under `-RequireLinters` / `REQUIRE_LINTERS=1`.
+under `-RequireLinters` / `REQUIRE_LINTERS=1`. Pester runs with
+`SETUP_DEV_WIN_NO_ELEVATION=1` (set by the gate and restored after it, and set for the whole
+Windows CI job): `Invoke-ElevatedScript` then throws before anything else, so a test that forgets
+to mock it fails instead of raising UAC or writing a system path. A test that runs the dotfiles or
+features stage must mock `Invoke-ElevatedScript` in that module; `tests/Repo.Tests.ps1` checks
+both. Never set the variable outside the test suite: setup's elevated steps refuse under it.
