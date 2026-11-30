@@ -48,7 +48,7 @@ prompts on a first run, each from the source named:
 |---|---|
 | Git installer | README step 2 (`winget install Git.Git`), before this repository runs |
 | PowerShell 7 | stage-0 installs the latest stable package, which is MSIX: a per-user install that normally raises no prompt (ADR-016) |
-| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018) |
+| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018); with `lab` it also adds you to Hyper-V Administrators (`-AddHyperVAdminSid`, a SID string only) and asks you to sign out and in |
 | Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` is absent or differs from `mcp\managed-settings.json` (ADR-030) |
 | App installers that need admin | winget, per package (the apps stage never elevates); a declined prompt fails only that app; the run continues (ADR-022) |
 
@@ -112,7 +112,7 @@ Things to expect:
 | backup | no | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |
-| lab | no | none (Hyper-V, Pro only) |
+| lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
 
 To opt in to everything:
 
@@ -164,7 +164,7 @@ otherwise. Without a flag it uses the choice `setup.ps1` kept in `state.json`, e
 default; it never writes. Every failure is shown, not just the first.
 
 1. Windows build is at least `MinOsBuild`; the edition is reported.
-2. Required features are `Enabled`; Hyper-V is `Disabled` or `Absent` unless `lab`.
+2. Required features are `Enabled`; Hyper-V is `Disabled` or `Absent` unless `lab`. With `lab` you are in Hyper-V Administrators; without it you are not.
 3. WSL version is at least `MinWslVersion`.
 4. `chezmoi verify` reports no drift for the chezmoi-managed files (`.wslconfig`, the
    PowerShell profile).

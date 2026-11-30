@@ -8,7 +8,9 @@
     caller's module state and imports nothing. -Name is checked against an exact
     allowlist before anything else happens. Features are enabled first; with
     -InstallWsl the WSL package is then installed and updated by wsl.exe, which
-    no longer elevates itself (ADR-018). Exit 0 = done, 3010 = restart needed,
+    no longer elevates itself (ADR-018). With -AddHyperVAdminSid the given SID is
+    added to the Hyper-V Administrators group (S-1-5-32-578), so the lab profile's
+    test machine can be driven without elevation; the argument must be a SID string. Exit 0 = done, 3010 = restart needed,
     1 = a step failed, 2 = refused input. It changes only; it never reads state.
     Its window closes when it exits, so every [warn] and [fail] line is also
     appended, timestamped, to %LOCALAPPDATA%\setup-dev-win\elevated.log, which
@@ -20,11 +22,15 @@
     with -InstallWsl.
 .PARAMETER InstallWsl
     Also run `wsl.exe --install --no-distribution` then `wsl.exe --update`.
+.PARAMETER AddHyperVAdminSid
+    A SID string (S-1-...) to add to the group with SID S-1-5-32-578. Anything
+    that is not a SID string is refused with exit 2. May be given without -Name.
 #>
 [CmdletBinding()]
 param(
     [string[]]$Name = @(),
-    [switch]$InstallWsl
+    [switch]$InstallWsl,
+    [string]$AddHyperVAdminSid
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -53,6 +59,20 @@ function Write-ElevatedLine {
     }
     catch {
         Write-Host "[warn] Could not write $($script:ElevatedLogPath): $($_.Exception.Message)"
+    }
+}
+
+function Add-HyperVAdminMember {
+    # The one place the Hyper-V Administrators group changes. The group is named by
+    # its well-known SID, never by a localised name. Already a member is success.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Sid)
+    try {
+        Add-LocalGroupMember -SID 'S-1-5-32-578' -Member ([System.Security.Principal.SecurityIdentifier]::new($Sid))
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -like 'MemberExists*') { return }
+        throw
     }
 }
 
@@ -114,10 +134,18 @@ function Invoke-FeatureRequest {
     [OutputType([int])]
     param(
         [string[]]$Name = @(),
-        [switch]$InstallWsl
+        [switch]$InstallWsl,
+        [AllowNull()][string]$AddHyperVAdminSid = $null
     )
+    # A SID string only: checked, with \z (not $) so a trailing newline cannot pass,
+    # before anything runs. A name such as 'Administrators' is refused.
+    $addSid = $PSBoundParameters.ContainsKey('AddHyperVAdminSid') -and $null -ne $AddHyperVAdminSid
+    if ($addSid -and $AddHyperVAdminSid -cnotmatch '\AS-1-\d{1,10}(-\d{1,10}){1,14}\z') {
+        Write-ElevatedLine -Level fail -Message "Refusing '$($AddHyperVAdminSid.Trim())': -AddHyperVAdminSid takes a SID string."
+        return 2
+    }
     $names = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if ($names.Count -eq 0 -and -not $InstallWsl) {
+    if ($names.Count -eq 0 -and -not $InstallWsl -and -not $addSid) {
         Write-ElevatedLine -Level fail -Message 'No feature name given.'
         return 2
     }
@@ -143,6 +171,15 @@ function Invoke-FeatureRequest {
             return 1
         }
     }
+    if ($addSid) {
+        Write-ElevatedLine -Level info -Message "Adding $AddHyperVAdminSid to Hyper-V Administrators"
+        try { Add-HyperVAdminMember -Sid $AddHyperVAdminSid }
+        catch {
+            if ($restart) { Write-ElevatedLine -Level warn -Message 'The features were enabled and need a restart even though adding the group member failed.' }
+            Write-ElevatedLine -Level fail -Message "Could not add $AddHyperVAdminSid to Hyper-V Administrators: $($_.Exception.Message)"
+            return 1
+        }
+    }
     if ($InstallWsl) {
         $wsl = Invoke-WslRequest
         if ($wsl -eq 1) {
@@ -159,9 +196,11 @@ function Invoke-ElevatedMain {
     # The script body: runs the request and turns a throw into exit code 1.
     [CmdletBinding()]
     [OutputType([int])]
-    param([string[]]$Name = @(), [switch]$InstallWsl)
+    param([string[]]$Name = @(), [switch]$InstallWsl, [AllowNull()][string]$AddHyperVAdminSid = $null)
     try {
-        return [int](Invoke-FeatureRequest -Name $Name -InstallWsl:$InstallWsl)
+        $request = @{ Name = $Name; InstallWsl = $InstallWsl }
+        if ($null -ne $AddHyperVAdminSid) { $request.AddHyperVAdminSid = $AddHyperVAdminSid }
+        return [int](Invoke-FeatureRequest @request)
     }
     catch {
         Write-ElevatedLine -Level fail -Message $_.Exception.Message
@@ -171,5 +210,7 @@ function Invoke-ElevatedMain {
 
 # SETUP_DEV_WIN_NO_MAIN=1 lets tests dot-source the functions without running.
 if ($env:SETUP_DEV_WIN_NO_MAIN -ne '1') {
-    exit (Invoke-ElevatedMain -Name $Name -InstallWsl:$InstallWsl)
+    $main = @{ Name = $Name; InstallWsl = $InstallWsl }
+    if ($PSBoundParameters.ContainsKey('AddHyperVAdminSid')) { $main.AddHyperVAdminSid = $AddHyperVAdminSid }
+    exit (Invoke-ElevatedMain @main)
 }

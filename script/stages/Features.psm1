@@ -31,7 +31,8 @@ function Invoke-FeaturesStage {
     .SYNOPSIS
         The Features stage: Windows optional features, then the WSL package.
     .DESCRIPTION
-        Missing features are enabled, and WSL is installed and updated when absent
+        Missing features are enabled, the current user joins Hyper-V Administrators
+        (lab profile) when not yet a member, and WSL is installed and updated when absent
         or below MinWslVersion, by one run of the elevated script: a single UAC
         prompt (wsl.exe no longer elevates itself, ADR-018). A restart Windows
         still reports as pending, for example from an earlier failed run, makes
@@ -68,16 +69,21 @@ function Invoke-FeaturesStage {
 
     $wsl = Get-WslVersion
     $wslNeeded = ($null -eq $wsl) -or ($wsl -lt $minWsl)
+    # The lab profile on Pro: the user drives Hyper-V without elevation through the
+    # Hyper-V Administrators group (the test machine, script/test-vm.ps1).
+    $adminSid = $null
+    if (@($Context.Profiles) -contains 'lab' -and -not (Test-HyperVAdminMember)) { $adminSid = Get-CurrentUserSid }
 
     if ($Plan) {
         foreach ($feature in $missing) { Write-Info "Would enable Windows feature $feature (state: $($states[$feature]))" }
         if ($missing.Count -eq 0) { Write-Info 'Windows features already enabled.' }
+        if ($adminSid) { Write-Info 'Would add the current user to Hyper-V Administrators (sign out and in afterwards).' }
         if ($wslNeeded) { Write-Info "Would install and update WSL (found: $(if ($wsl) { $wsl } else { 'none' }), need >= $minWsl)" }
         else { Write-Info "WSL $wsl is current." }
         return 'done'
     }
 
-    if ($missing.Count -gt 0 -or $wslNeeded) {
+    if ($missing.Count -gt 0 -or $wslNeeded -or $adminSid) {
         $steps = @()
         $arguments = @()
         if ($missing.Count -gt 0) {
@@ -87,6 +93,10 @@ function Invoke-FeaturesStage {
         if ($wslNeeded) {
             $steps += "install WSL (found: $(if ($wsl) { $wsl } else { 'none' }), need >= $minWsl)"
             $arguments += '-InstallWsl'
+        }
+        if ($adminSid) {
+            $steps += 'add the current user to Hyper-V Administrators'
+            $arguments += @('-AddHyperVAdminSid', $adminSid)
         }
         Write-Info "Elevated step: $($steps -join '; ') (one UAC prompt from this repo)"
         $log = Get-ElevatedLogPath
@@ -110,6 +120,7 @@ function Invoke-FeaturesStage {
             default { Write-Warn "The elevated script exited with code $code."; return 'failed' }
         }
     }
+    if ($adminSid) { Write-Info 'Added to Hyper-V Administrators: sign out and in again before using Hyper-V without elevation.' }
     if ($missing.Count -eq 0) { Write-Ok 'Windows features already enabled.' }
     if (-not $wslNeeded) { Write-Ok "WSL $wsl is current." }
 

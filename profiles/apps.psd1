@@ -48,7 +48,11 @@
         'local-llm' = @(
             @{ Id = 'ElementLabs.LMStudio'; Name = 'LM Studio' }
         )
-        # Hyper-V only, Pro only: no winget package.
-        lab = @()
+        # Hyper-V (Pro only) is a Windows feature, not a package. QEMU supplies qemu-img,
+        # which converts the cloud image to the VHDX the test machine boots; the
+        # package is a machine-scope installer (the winget installer manifest).
+        lab = @(
+            @{ Id = 'SoftwareFreedomConservancy.QEMU'; Name = 'QEMU' }
+        )
     }
 }

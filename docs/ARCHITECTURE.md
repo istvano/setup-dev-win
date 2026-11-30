@@ -61,7 +61,7 @@ elevates); `Set-ClaudePolicy.ps1` (writes the Claude Code managed policy, ADR-03
 when it differs) and `Enable-Features.ps1` (the two elevations this repository performs,
 through `script/elevated/`; the second enables features with the native `dism.exe`, not
 the DISM cmdlets that fail in MSIX pwsh, ADR-017, and in the same elevated run installs
-and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018). The PowerShell install is the per-user MSIX package and
+and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018; with `lab` it also adds the user to Hyper-V Administrators, S-1-5-32-578, given as a SID string and nothing else). The PowerShell install is the per-user MSIX package and
 normally raises none. The repository itself elevates only through `script/elevated/`
 (ADR-004). Under the MSIX pwsh the elevated process is started from its app execution
 alias `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`, otherwise from

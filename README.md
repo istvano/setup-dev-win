@@ -31,7 +31,7 @@ Default: `core,dev,security,productivity`.
 | backup | no | restic, rclone |
 | productivity-extra | no | Chrome, Firefox, Slack, Claude, ChatGPT (Microsoft Store), OBS Studio, mpv.net, Tailscale, OpenVPN |
 | local-llm | no | LM Studio |
-| lab | no | none (Hyper-V, Pro only) |
+| lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
 
 A machine that already remembered `profiles` keeps it; pass `-Profiles` to change it.
 
