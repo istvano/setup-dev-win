@@ -38,14 +38,14 @@ Describe 'New-TestVmUserData' {
     }
     It 'clones the exact URL into the production path as tester and checks out the ref' {
         $text = Get-UserData @{ Ref = 'v1.2.3' }
-        $text | Should -Match 'sudo -u tester -H git clone https://github\.com/istvano/setup-dev-linux-wsl /home/tester/workspace/setup-dev-linux-wsl'
-        $text | Should -Match 'sudo -u tester -H git -C /home/tester/workspace/setup-dev-linux-wsl checkout v1\.2\.3 '
+        $text | Should -Match 'runuser -u tester -- git clone https://github\.com/istvano/setup-dev-linux-wsl /home/tester/workspace/setup-dev-linux-wsl'
+        $text | Should -Match 'runuser -u tester -- git -C /home/tester/workspace/setup-dev-linux-wsl checkout v1\.2\.3 -- '
     }
     It 'passes --profiles only when Profiles is given' {
-        (Get-UserData) | Should -Match 'script/test-install --profiles core,dev\r?\n'
+        (Get-UserData) | Should -Match 'script/test-install --profiles core,dev 2>&1 \| tee /home/tester/test-install\.log'
         $without = New-TestVmUserData -RunId $script:Fixed.RunId -Ref 'main' -PublicKey $script:Key
         $without | Should -Not -Match '--profiles'
-        $without | Should -Match 'script/test-install\r?\n'
+        $without | Should -Match 'script/test-install 2>&1 \| tee '
     }
     It 'launches test-install through systemd-run --no-block with output to the serial console' {
         $text = Get-UserData
@@ -61,7 +61,27 @@ Describe 'New-TestVmUserData' {
         foreach ($line in $runcmd) { $line | Should -Match 'systemd-run' }
     }
     It 'prints the ip line to the serial console' {
-        (Get-UserData) | Should -Match 'echo "setup-dev-test-install: ip=\$\(.+\)" > /dev/ttyS0'
+        (Get-UserData) | Should -Match 'echo "setup-dev-test-install: ip=\$ip" > /dev/ttyS0'
+    }
+    It 'ends the ref with -- so a non-ref fails instead of acting as a pathspec' {
+        (Get-UserData @{ Ref = '.' }) | Should -Match 'checkout \. -- &&'
+        (Get-UserData) | Should -Match 'checkout main -- &&'
+    }
+    It 'prints the resolved commit after the checkout' {
+        (Get-UserData) | Should -Match 'echo "setup-dev-test-install: ref=\$\(runuser -u tester -- git -C \S+ rev-parse HEAD\)" > /dev/ttyS0'
+    }
+    It 'prints FAIL (launch) when systemd-run fails and FAIL (clone) when the clone fails' {
+        $text = Get-UserData
+        $text | Should -Match 'systemd-run [^\n]+ \|\| \{ echo "setup-dev-test-install: FAIL \(launch\)" > /dev/ttyS0; exit 1; \}'
+        $text | Should -Match 'FAIL \(clone\)'
+    }
+    It 'waits for an IPv4 address before printing the ip line' {
+        (Get-UserData) | Should -Match 'for i in \$\(seq 1 30\); do ip=\$\(hostname -I .*grep -E .*\); \[ -n "\$ip" \] && break; sleep 2; done; echo "setup-dev-test-install: ip=\$ip"'
+    }
+    It 'tees the test-install output to a guest log under pipefail, keeping the console redirect' {
+        $text = Get-UserData
+        $text | Should -Match "/bin/bash -o pipefail -c '/home/tester/workspace/setup-dev-linux-wsl/script/test-install --profiles core,dev 2>&1 \| tee /home/tester/test-install\.log'"
+        $text | Should -Match '--property=StandardOutput=file:/dev/ttyS0'
     }
     It 'grants tester (ALL:ALL) passwordless sudo and the /bin/bash shell' {
         $text = Get-UserData
@@ -167,6 +187,19 @@ Describe 'New-TestVmSeedIso' {
             (@($Files | ForEach-Object { Split-Path -Leaf $_ }) -join ',') -ceq 'user-data,meta-data'
         }
     }
+    It 'passes absolute paths to the builder' {
+        Mock -ModuleName TestVmSeed Invoke-TestVmIsoBuilder { param($Label, $Files, $Path) }
+        $dir = New-Dir
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir 'user-data') -Value 'u'
+        Set-Content -LiteralPath (Join-Path $dir 'meta-data') -Value 'm'
+        Push-Location $dir
+        try { New-TestVmSeedIso -Directory '.' -Path 'rel.iso' }
+        finally { Pop-Location }
+        Should -Invoke -ModuleName TestVmSeed Invoke-TestVmIsoBuilder -Exactly 1 -ParameterFilter {
+            [System.IO.Path]::IsPathRooted($Path) -and (@($Files | Where-Object { -not [System.IO.Path]::IsPathRooted($_) }).Count -eq 0)
+        }
+    }
     It 'throws when a seed file is missing' {
         Mock -ModuleName TestVmSeed Invoke-TestVmIsoBuilder { param($Label, $Files, $Path) }
         $dir = New-Dir
@@ -230,6 +263,8 @@ Describe 'Invoke-TestVmIsoBuilder' {
         $text = [System.Text.Encoding]::ASCII.GetString($bytes)
         $text | Should -Match 'IMAPI2FS\.MsftFileSystemImage'
         $text | Should -Match '\$image\.VolumeName = \$Label'
+        $text | Should -Match 'ReleaseComObject'
+        $text | Should -Match 'Write-Warning "Could not delete'
         $text | Should -Match 'FileSystemsToCreate = 3'
     }
 }

@@ -52,6 +52,9 @@ public static class TestVmIsoStream
 }
 
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) ('cidata-' + [guid]::NewGuid().ToString('N'))
+$image = $null
+$result = $null
+$stream = $null
 try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     foreach ($file in $Files.Split('|')) {
@@ -62,8 +65,17 @@ try {
     $image.VolumeName = $Label
     $image.Root.AddTree($staging, $false)
     $result = $image.CreateResultImage()
-    [TestVmIsoStream]::Save($result.ImageStream.psobject.BaseObject, $Path, [int]$result.BlockSize, [int]$result.TotalBlocks)
+    $stream = $result.ImageStream
+    [TestVmIsoStream]::Save($stream.psobject.BaseObject, $Path, [int]$result.BlockSize, [int]$result.TotalBlocks)
 }
 finally {
-    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    # Release the COM objects first: the image holds the staged files open, and the staging
+    # directory (it holds user-data) must really be deleted.
+    foreach ($com in $stream, $result, $image) {
+        if ($null -ne $com) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($com.psobject.BaseObject) }
+    }
+    if (Test-Path -LiteralPath $staging) {
+        try { Remove-Item -LiteralPath $staging -Recurse -Force }
+        catch { Write-Warning "Could not delete the seed staging directory $staging (it holds user-data): $($_.Exception.Message)" }
+    }
 }

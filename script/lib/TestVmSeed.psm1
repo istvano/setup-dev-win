@@ -43,11 +43,11 @@ write_files:
       __RUN_ID__
 runcmd:
   - |
-    echo "setup-dev-test-install: ip=$(hostname -I | awk '{print $1}')" > /dev/ttyS0
+    ip=''; for i in $(seq 1 30); do ip=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1); [ -n "$ip" ] && break; sleep 2; done; echo "setup-dev-test-install: ip=$ip" > /dev/ttyS0
   - |
-    sudo -u tester -H mkdir -p /home/tester/workspace && sudo -u tester -H git clone __REPO_URL__ __CLONE_DIR__ && sudo -u tester -H git -C __CLONE_DIR__ checkout __REF__ || { echo "setup-dev-test-install: FAIL (clone)" > /dev/ttyS0; exit 1; }
+    runuser -u tester -- mkdir -p /home/tester/workspace && runuser -u tester -- git clone __REPO_URL__ __CLONE_DIR__ && runuser -u tester -- git -C __CLONE_DIR__ checkout __REF__ -- && echo "setup-dev-test-install: ref=$(runuser -u tester -- git -C __CLONE_DIR__ rev-parse HEAD)" > /dev/ttyS0 || { echo "setup-dev-test-install: FAIL (clone)" > /dev/ttyS0; exit 1; }
   - |
-    systemd-run --no-block --collect --unit=setup-dev-test-install --uid=tester --setenv=HOME=/home/tester --working-directory=__CLONE_DIR__ --property=StandardOutput=file:/dev/ttyS0 --property=StandardError=file:/dev/ttyS0 __CLONE_DIR__/script/test-install__PROFILES_ARG__
+    systemd-run --no-block --collect --unit=setup-dev-test-install --uid=tester --setenv=HOME=/home/tester --working-directory=__CLONE_DIR__ --property=StandardOutput=file:/dev/ttyS0 --property=StandardError=file:/dev/ttyS0 /bin/bash -o pipefail -c '__CLONE_DIR__/script/test-install__PROFILES_ARG__ 2>&1 | tee /home/tester/test-install.log' || { echo "setup-dev-test-install: FAIL (launch)" > /dev/ttyS0; exit 1; }
 '@
 
 function New-TestVmUserData {
@@ -250,6 +250,8 @@ function New-TestVmSeedIso {
         [Parameter(Mandatory)][string]$Path
     )
 
+    $Directory = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Directory)
+    $Path = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path)
     $files = foreach ($name in 'user-data', 'meta-data') {
         $file = Join-Path $Directory $name
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Seed file $file is missing." }
