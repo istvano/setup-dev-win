@@ -79,6 +79,7 @@ function Get-ClaudePolicyEntryProblem {
     if ($key -eq 'serverName') { return @("$where uses serverName; allowlist by serverCommand or serverUrl.") }
     if ($key -eq 'serverUrl') {
         if ($value -isnot [string] -or -not $value.StartsWith('https://')) { return @("$where serverUrl must be an https:// string.") }
+        if ($value.Contains('*')) { return @("$where serverUrl must not contain a wildcard (*).") }
         return @()
     }
     if ($key -ne 'serverCommand') { return @("$where has the unknown key $key; the only keys are serverCommand and serverUrl.") }
