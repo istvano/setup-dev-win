@@ -222,8 +222,18 @@ touched; nothing else in Hyper-V is read or changed.
   COM class), the ISO step runs under Windows PowerShell 5.1.
 - `-Profiles` on `test-vm.ps1` means the Linux repository's profiles.
 - The Ubuntu release follows `wsl/ubuntu.lock.psd1` rather than being hard-coded.
-- Inside `runcmd`, test-install waits for cloud-init to finish and for apt locks before
-  bootstrap, so service starts cannot deadlock against cloud-init.
+- **test-install starts outside cloud-init's final stage** (amendment, 2026-11-30, from the
+  Linux final review): `runcmd` launches it with `systemd-run --no-block` as a transient
+  unit running as `tester` (HOME set), stdout and stderr to `/dev/ttyS0` (opened by
+  systemd as root; `tester` cannot open the console itself). Run directly from `runcmd`,
+  its `cloud-init status --wait` would wait for the very stage that is running it. test-install
+  also detects being inside `cloud-final.service` and then skips that wait with a note.
+- In the throwaway machine test-install stops `apt-daily.timer`, `apt-daily-upgrade.timer`
+  and `unattended-upgrades.service`, then waits for the apt locks, so periodic apt jobs
+  cannot take the lock during bootstrap.
+- The guest's sudoers rule is `tester ALL=(ALL:ALL) NOPASSWD:ALL` (bootstrap's first
+  session uses `sudo -u <self> -g docker`, which a users-only rule may refuse); tester's
+  shell is `/bin/bash`.
 - The seed ISO is detached and deleted after first boot (setup-dev-win AGENTS.md:
   user-data deleted after first boot).
 - The guest clones to the production path `~/workspace/setup-dev-linux-wsl`.
