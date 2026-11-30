@@ -119,6 +119,33 @@ Describe 'Get-TestVmBaseImage' {
         Test-Path -LiteralPath $old | Should -BeFalse
     }
 
+    It 'keeps an old base listed in -KeepParents (a kept VM depends on it)' {
+        $old = Get-TestVmBaseImage -CacheDir $script:Cache
+        $script:State.Bytes = [System.Text.Encoding]::ASCII.GetBytes('a newer cloud image')
+        $newHash = [System.BitConverter]::ToString(
+            [System.Security.Cryptography.SHA256]::HashData($script:State.Bytes)).Replace('-', '').ToLowerInvariant()
+        $script:State.Sums = "$newHash *$script:ImgName`n"
+        $messy = ($old -replace '\\', '/')
+        $new = Get-TestVmBaseImage -CacheDir $script:Cache -KeepParents @($messy)
+        Test-Path -LiteralPath $new | Should -BeTrue
+        Test-Path -LiteralPath $old | Should -BeTrue
+    }
+
+    It 'warns instead of failing when an old base cannot be deleted' {
+        $old = Get-TestVmBaseImage -CacheDir $script:Cache
+        $script:State.Bytes = [System.Text.Encoding]::ASCII.GetBytes('a newer cloud image')
+        $newHash = [System.BitConverter]::ToString(
+            [System.Security.Cryptography.SHA256]::HashData($script:State.Bytes)).Replace('-', '').ToLowerInvariant()
+        $script:State.Sums = "$newHash *$script:ImgName`n"
+        Mock -ModuleName TestVmImage Remove-Item { throw 'The process cannot access the file because it is being used by another process.' } -ParameterFilter { "$LiteralPath" -like '*base-*.vhdx' -and "$LiteralPath" -notlike '*.partial' }
+        Mock -ModuleName TestVmImage Write-Warning { }
+        $new = Get-TestVmBaseImage -CacheDir $script:Cache
+        $new | Should -Be (Join-Path $script:Cache "base-$newHash.vhdx")
+        Test-Path -LiteralPath $new | Should -BeTrue
+        Test-Path -LiteralPath $old | Should -BeTrue
+        Should -Invoke -ModuleName TestVmImage Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Could not delete the old base*being used*' }
+    }
+
     It 'throws with the lab message when qemu-img is absent, before downloading' {
         Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
         { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*lab*'

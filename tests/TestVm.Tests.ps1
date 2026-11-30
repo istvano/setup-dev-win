@@ -20,7 +20,9 @@ BeforeAll {
         'Start-VM' = { [CmdletBinding()] param([string[]]$Name) throw 'stub: mock Start-VM' }
         'Stop-VM' = { [CmdletBinding()] param([string[]]$Name, [switch]$TurnOff, [switch]$Confirm) throw 'stub: mock Stop-VM' }
         'Remove-VM' = { [CmdletBinding()] param([string[]]$Name, [switch]$Force, [switch]$Confirm) throw 'stub: mock Remove-VM' }
-        'Get-VMSwitch' = { [CmdletBinding()] param([string[]]$Name) throw 'stub: mock Get-VMSwitch' }
+        'Get-VMSwitch' = { [CmdletBinding()] param([string[]]$Name, [string]$Id) throw 'stub: mock Get-VMSwitch' }
+        'Get-VMHardDiskDrive' = { [CmdletBinding()] param([string[]]$VMName) throw 'stub: mock Get-VMHardDiskDrive' }
+        'Get-VHD' = { [CmdletBinding()] param([string[]]$Path) throw 'stub: mock Get-VHD' }
     }
     foreach ($command in $stubs.Keys) {
         if (-not (Get-Command -Name $command -ErrorAction SilentlyContinue)) {
@@ -45,6 +47,8 @@ Describe 'TestVm' {
         }
         Mock -ModuleName TestVm Get-VM { }
         Mock -ModuleName TestVm Get-VMSwitch { [pscustomobject]@{ Name = 'Default Switch' } }
+        Mock -ModuleName TestVm Get-VMHardDiskDrive { }
+        Mock -ModuleName TestVm Get-VHD { }
         Mock -ModuleName TestVm Start-Sleep { }
         Mock -ModuleName TestVm Write-Info { }
         Mock -ModuleName TestVm Write-Ok { }
@@ -82,8 +86,9 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Get-SetupSetting { 'core,dev' }
         }
 
-        It 'passes when every prerequisite is met' {
+        It 'passes when every prerequisite is met, finding the Default Switch by its fixed Id' {
             { Assert-TestVmPrerequisite -VmRoot 'Q:\Hyper-V\setup-dev-test' } | Should -Not -Throw
+            Should -Invoke -ModuleName TestVm Get-VMSwitch -Times 1 -Exactly -ParameterFilter { "$Id" -eq 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444' }
         }
         It 'passes an elevated session without the group in its token' {
             Mock -ModuleName TestVm Test-IsElevated { $true }
@@ -179,7 +184,7 @@ Describe 'TestVm' {
             Should -Invoke -ModuleName TestVm New-VHD -Times 1 -Exactly -ParameterFilter { "$Path" -eq $disk -and $ParentPath -eq $base -and $Differencing }
             Should -Invoke -ModuleName TestVm Resize-VHD -Times 1 -Exactly -ParameterFilter { "$Path" -eq $disk -and $SizeBytes -eq 64GB }
             Should -Invoke -ModuleName TestVm New-VM -Times 1 -Exactly -ParameterFilter {
-                $Name -eq 'setup-dev-test-20261130-101500' -and $Path -eq $root -and $Generation -eq 2 -and $MemoryStartupBytes -eq 8GB -and $VHDPath -eq $disk -and $SwitchName -eq 'Default Switch'
+                $Name -eq 'setup-dev-test-20261130-101500' -and $Path -eq $root -and $Generation -eq 2 -and $MemoryStartupBytes -eq 8GB -and $VHDPath -eq $disk -and $SwitchName -eq 'Default Switch' -and "$BootDevice" -eq 'VHD'
             }
             Should -Invoke -ModuleName TestVm Set-VM -Times 1 -Exactly -ParameterFilter {
                 "$Name" -eq 'setup-dev-test-20261130-101500' -and $ProcessorCount -eq 4 -and $StaticMemory -and "$CheckpointType" -eq 'Disabled'
@@ -193,6 +198,18 @@ Describe 'TestVm' {
             Should -Invoke -ModuleName TestVm Add-VMDvdDrive -Times 1 -Exactly -ParameterFilter {
                 "$VMName" -eq 'setup-dev-test-20261130-101500' -and $ControllerNumber -eq 0 -and $ControllerLocation -eq 1 -and $Path -eq $iso
             }
+        }
+        It 'attaches the switch found by Id under its own (localised) name' {
+            Mock -ModuleName TestVm Get-VMSwitch { [pscustomobject]@{ Name = 'Standardswitch'; Id = 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444' } }
+            New-TestVm -Name $script:Name -VmRoot $script:F.Root -BaseImage 'b.vhdx' -SeedIso 's.iso' | Out-Null
+            Should -Invoke -ModuleName TestVm Get-VMSwitch -Times 1 -Exactly -ParameterFilter { "$Id" -eq 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444' }
+            Should -Invoke -ModuleName TestVm New-VM -Times 1 -Exactly -ParameterFilter { $SwitchName -eq 'Standardswitch' }
+        }
+        It 'throws before creating a disk when the Default Switch is gone' {
+            Mock -ModuleName TestVm Get-VMSwitch { $null }
+            { New-TestVm -Name $script:Name -VmRoot $script:F.Root -BaseImage 'b.vhdx' -SeedIso 's.iso' } | Should -Throw '*Default Switch*'
+            Should -Invoke -ModuleName TestVm New-VHD -Times 0 -Exactly
+            Should -Invoke -ModuleName TestVm New-VM -Times 0 -Exactly
         }
         It 'refuses <_> and calls no Hyper-V cmdlet' -ForEach @('prod', 'setup-dev-test-old') {
             $name = $_
@@ -234,6 +251,18 @@ Describe 'TestVm' {
             Test-Path -LiteralPath (Join-Path $logs.FullName $script:Name) | Should -BeFalse
             Test-Path -LiteralPath (Join-Path $logs.FullName "$script:Name.pub") | Should -BeFalse
             Test-Path -LiteralPath (Join-Path $logs.FullName "$script:Name.log") | Should -BeTrue
+        }
+        It 'Remove-TestVm turns off a <State> VM first: <Stops>' -ForEach @(
+            @{ State = 'Running'; Stops = $true }
+            @{ State = 'Paused'; Stops = $true }
+            @{ State = 'Saved'; Stops = $false }
+            @{ State = 'Off'; Stops = $false }
+        ) {
+            $script:F = @{ State = $State }
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = $script:F.State; Path = '' } }
+            Remove-TestVm -Name $script:Name
+            Should -Invoke -ModuleName TestVm Stop-VM -Times ([int]$Stops) -Exactly
+            Should -Invoke -ModuleName TestVm Remove-VM -Times 1 -Exactly
         }
         It 'Remove-TestVm leaves a VM path alone when its last segment is not the VM name' {
             $script:F = @{ Shared = New-Dir }
@@ -316,10 +345,54 @@ Describe 'TestVm' {
             Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 5 | Should -BeExactly 'FAIL (timed out)'
             Should -Invoke -ModuleName TestVm Open-TestVmSerial -Times 1 -Exactly
         }
+        It 'returns FAIL (powered off) when the pipe is gone and the VM stays off' {
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = 'Off' } }
+            $script:F.Serial.Add("boot noise, then the guest powers off`n")
+            Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 60 | Should -BeExactly 'FAIL (powered off)'
+            Should -Invoke -ModuleName TestVm Get-VM -ParameterFilter { "$Name" -eq 'setup-dev-test-20261130-101500' }
+            Should -Invoke -ModuleName TestVm Get-VM -Times 0 -Exactly -ParameterFilter { "$Name" -ne 'setup-dev-test-20261130-101500' }
+        }
+        It 'keeps waiting while the VM is running (a reboot), until the deadline' {
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = 'Running' } }
+            Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddMinutes(1); $script:F.Now }
+            Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 5 | Should -BeExactly 'FAIL (timed out)'
+        }
+        It 'returns only the result even when -OnIp writes output' {
+            $script:F.Serial.Add($script:PassText)
+            $result = @(Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 60 -OnIp { param($Address) "stray $Address" })
+            $result.Count | Should -Be 1
+            $result[0] | Should -BeExactly 'PASS'
+        }
+        It 'Open-TestVmSerial names the cause when access to the pipe is denied' {
+            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.UnauthorizedAccessException]::new('Access to the path is denied.') }
+            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw '*setup-dev-test-20261130-101500-com1 was denied*non-elevated member of Hyper-V Administrators*SSH*'
+        }
+        It 'Open-TestVmSerial returns $null while the pipe is not there' {
+            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.TimeoutException]::new('The operation has timed out.') }
+            InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } | Should -BeNullOrEmpty
+        }
         It 'refuses to read pipe <_>' -ForEach @('prod-com1', 'setup-dev-test-old-com1', 'setup-dev-test-20261130-101500', 'setup-dev-test-20261130-101500-com2') {
             $pipe = $_
             { Read-TestVmSerial -PipeName $pipe -LogPath $script:Log -Timeout 1 } | Should -Throw '*Refusing*'
             Should -Invoke -ModuleName TestVm Open-TestVmSerial -Times 0 -Exactly
+        }
+    }
+
+    Describe 'Dismount-TestVmSeed' {
+        It 'ejects the DVD and retries the delete while Hyper-V still holds the ISO' {
+            $iso = Join-Path (New-Dir) 'seed.iso'
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $iso) -Force
+            Set-Content -LiteralPath $iso -Value 'fixture iso'
+            $script:F = @{ Attempts = 0 }
+            Mock -ModuleName TestVm Remove-Item {
+                $script:F.Attempts++
+                if ($script:F.Attempts -lt 3) { throw 'The process cannot access the file because it is being used by another process.' }
+                [System.IO.File]::Delete("$LiteralPath")
+            } -ParameterFilter { "$LiteralPath" -like '*seed.iso' }
+            InModuleScope TestVm -Parameters @{ Iso = $iso } { param($Iso) Dismount-TestVmSeed -Name 'setup-dev-test-20261130-101500' -SeedIso $Iso }
+            Should -Invoke -ModuleName TestVm Set-VMDvdDrive -Times 1 -Exactly -ParameterFilter { $ControllerNumber -eq 0 -and $ControllerLocation -eq 1 -and [string]::IsNullOrEmpty($Path) }
+            Should -Invoke -ModuleName TestVm Remove-Item -Times 3 -Exactly -ParameterFilter { "$LiteralPath" -like '*seed.iso' }
+            Test-Path -LiteralPath $iso | Should -BeFalse
         }
     }
 
@@ -407,7 +480,7 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Start-VM { $script:F.Vm.State = 'Running' }
             Mock -ModuleName TestVm Stop-VM { $script:F.Vm.State = 'Off' }
             Mock -ModuleName TestVm Remove-VM { $script:F.Vm = $null }
-            Mock -ModuleName TestVm Set-VMDvdDrive { $script:F.LogAtDetach = Get-Content -LiteralPath $script:F.Log -Raw }
+            Mock -ModuleName TestVm Set-VMDvdDrive { if (Test-Path -LiteralPath $script:F.Log) { $script:F.LogAtDetach = Get-Content -LiteralPath $script:F.Log -Raw } }
             Mock -ModuleName TestVm Open-TestVmSerial {
                 if ($script:F.Connections -ge $script:F.Serial.Count) { return $null }
                 $text = $script:F.Serial[$script:F.Connections]
@@ -473,6 +546,70 @@ Describe 'TestVm' {
             $lines = @(Get-Content -LiteralPath $script:F.Log)
             ($lines -join "`n") | Should -Match 'setup-dev-test-vm: result: FAIL \(timed out\)'
             $lines[-1] | Should -Match 'IP was not seen.*Hyper-V Manager'
+            # No ip= line was read, so the kept VM's seed ISO is ejected and deleted at the end.
+            Should -Invoke -ModuleName TestVm Set-VMDvdDrive -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrEmpty($Path) }
+            Test-Path -LiteralPath (Join-Path $script:F.VmDir 'seed.iso') | Should -BeFalse
+        }
+        It 'a guest that powers off without a marker: FAIL (powered off), the VM is kept, exit 1' {
+            Mock -ModuleName TestVm Start-VM { }
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 1
+            Should -Invoke -ModuleName TestVm Remove-VM -Times 0 -Exactly
+            Should -Invoke -ModuleName TestVm Stop-VM -Times 0 -Exactly
+            Test-Path -LiteralPath $script:F.VmDir | Should -BeTrue
+            Get-Content -LiteralPath $script:F.Log -Raw | Should -Match 'setup-dev-test-vm: result: FAIL \(powered off\)'
+        }
+        It 'exits exactly 0 on PASS even when the seed writer emits output' {
+            Mock -ModuleName TestVm New-TestVmSeedIso {
+                Set-Content -LiteralPath $Path -Value 'fixture iso'
+                'WARNING: stray output from the ISO builder'
+            }
+            $script:F.Serial.Add($script:PassText)
+            $exit = @(Invoke-TestVmCommand -VmRoot $script:F.Root)
+            $exit.Count | Should -Be 1
+            $exit[0] | Should -Be 0
+        }
+        It 'refuses with exit 2, changing nothing, when a VM of the same name exists' {
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = 'Running'; Path = $script:F.VmDir } } -ParameterFilter { "$Name" -eq 'setup-dev-test-20261130-101500' }
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 2
+            Should -Invoke -ModuleName TestVm Write-Warn -Times 1 -Exactly -ParameterFilter { $Message -like '*already exist*' }
+            Should -Invoke -ModuleName TestVm Get-TestVmBaseImage -Times 0 -Exactly
+            Should -Invoke -ModuleName TestVm New-TestVmSshKey -Times 0 -Exactly
+            foreach ($command in $script:HyperVWrites) {
+                Should -Invoke -ModuleName TestVm -CommandName $command -Times 0 -Exactly
+            }
+        }
+        It 'refuses with exit 2 and leaves an existing run directory of the same name alone' {
+            $null = New-Item -ItemType Directory -Path $script:F.VmDir -Force
+            Set-Content -LiteralPath (Join-Path $script:F.VmDir 'other-run.vhdx') -Value 'not ours'
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 2
+            Test-Path -LiteralPath (Join-Path $script:F.VmDir 'other-run.vhdx') | Should -BeTrue
+            Should -Invoke -ModuleName TestVm Get-TestVmBaseImage -Times 0 -Exactly
+        }
+        It 'passes the parent base of every kept VM''s disk to Get-TestVmBaseImage' {
+            $parent = Join-Path (Join-Path $script:F.Root 'cache') 'base-old.vhdx'
+            $script:F.Parent = $parent
+            Mock -ModuleName TestVm Get-VM {
+                if ("$Name" -eq 'setup-dev-test-*') { [pscustomobject]@{ Name = 'setup-dev-test-20261129-090000'; State = 'Off' } }
+            } -ParameterFilter { "$Name" -eq 'setup-dev-test-*' }
+            Mock -ModuleName TestVm Get-VMHardDiskDrive { [pscustomobject]@{ Path = 'X:\vm\setup-dev-test-20261129-090000.vhdx' } }
+            Mock -ModuleName TestVm Get-VHD { [pscustomobject]@{ ParentPath = ($script:F.Parent -replace '\\', '/') } }
+            $script:F.Serial.Add($script:PassText)
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 0
+            Should -Invoke -ModuleName TestVm Get-VMHardDiskDrive -Times 1 -Exactly -ParameterFilter { "$VMName" -eq 'setup-dev-test-20261129-090000' }
+            Should -Invoke -ModuleName TestVm Get-TestVmBaseImage -Times 1 -Exactly -ParameterFilter { @($KeepParents) -contains [System.IO.Path]::GetFullPath($parent) }
+        }
+        It 'keeps every cached base when a kept VM''s disks cannot be read' {
+            $cache = New-Item -ItemType Directory -Path (Join-Path $script:F.Root 'cache') -Force
+            $cached = Join-Path $cache.FullName 'base-cached.vhdx'
+            Set-Content -LiteralPath $cached -Value 'base'
+            Mock -ModuleName TestVm Get-VM {
+                [pscustomobject]@{ Name = 'setup-dev-test-20261129-090000'; State = 'Off' }
+            } -ParameterFilter { "$Name" -eq 'setup-dev-test-*' }
+            Mock -ModuleName TestVm Get-VMHardDiskDrive { throw 'access denied' }
+            $script:F.Serial.Add($script:PassText)
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 0
+            Should -Invoke -ModuleName TestVm Get-TestVmBaseImage -Times 1 -Exactly -ParameterFilter { @($KeepParents) -contains $cached }
+            Should -Invoke -ModuleName TestVm Write-Warn -ParameterFilter { $Message -like '*could not be read*every cached base is kept*' }
         }
         It 'an exception mid-run: the finally block turns the VM off, keeps it and logs the error, exit 1' {
             Mock -ModuleName TestVm Read-TestVmSerial { throw 'pipe exploded' }

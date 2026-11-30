@@ -16,7 +16,13 @@ Import-Module (Join-Path $PSScriptRoot 'TestVmSeed.psm1') -Force
 # any Unicode digit), and \z, not $ (which also matches before a final newline).
 $script:NamePattern = '^setup-dev-test-[0-9]{8}-[0-9]{6}\z'
 $script:HyperVAdministratorsSid = 'S-1-5-32-578'
+# Hyper-V's Default Switch has this fixed Id; its name is localised.
 $script:SwitchName = 'Default Switch'
+$script:SwitchId = 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
+# A VM must stay off this long (pipe gone) before the read ends as FAIL (powered off).
+$script:PowerOffGraceSeconds = 5
+# Only these are turned off first; Off and Saved go straight to Remove-VM.
+$script:StoppableStates = @('Running', 'Paused')
 # New-VM puts the disk at SCSI 0:0; the seed DVD goes next to it.
 $script:DvdController = 0
 $script:DvdLocation = 1
@@ -87,6 +93,11 @@ function Test-TestVmDrive {
     Test-Path -LiteralPath ([System.IO.Path]::GetPathRoot($Path)) -PathType Container
 }
 
+function Get-TestVmSwitch {
+    # Internal. Hyper-V's Default Switch, found by its fixed Id, or $null.
+    Get-VMSwitch -Id $script:SwitchId -ErrorAction SilentlyContinue
+}
+
 function Get-TestVmLabProfileText {
     # Internal. The -Profiles value to suggest: the profiles setup.ps1 recorded, plus lab.
     $recorded = $null
@@ -129,7 +140,7 @@ function Assert-TestVmPrerequisite {
         throw "You are neither elevated nor in Hyper-V Administrators ($script:HyperVAdministratorsSid). The lab profile adds you: pwsh -File script\setup.ps1 -Stage features -Profiles $profiles, then sign out and back in. test-vm.ps1 never elevates."
     }
     if ($ForRemove) { return }
-    if (-not (Get-VMSwitch -Name $script:SwitchName -ErrorAction SilentlyContinue)) {
+    if (-not (Get-TestVmSwitch)) {
         throw "Hyper-V's '$script:SwitchName' is absent. Windows creates it at boot when Hyper-V is enabled: restart Windows; if it is still missing, re-run pwsh -File script\setup.ps1 -Stage features -Profiles $profiles"
     }
     if (-not (Test-TestVmDrive -Path $VmRoot)) {
@@ -146,7 +157,8 @@ function New-TestVm {
         Creates the test VM (not started) and returns it.
     .DESCRIPTION
         Generation 2, Secure Boot with the MicrosoftUEFICertificateAuthority template,
-        4 vCPU, 8 GB static memory, checkpoints disabled, network Default Switch, COM1 on
+        4 vCPU, 8 GB static memory, checkpoints disabled, network the Default Switch
+        (found by its fixed Id, so a localised name does not matter), boot from disk, COM1 on
         the named pipe \\.\pipe\<Name>-com1. The disk is a differencing disk on BaseImage,
         grown to 64 GB, in <VmRoot>\<Name>; the seed ISO is the DVD.
     .PARAMETER Name
@@ -168,13 +180,15 @@ function New-TestVm {
 
     Assert-TestVmName -Name $Name
     if (-not $PSCmdlet.ShouldProcess($Name, 'create the test VM')) { return }
+    $switch = Get-TestVmSwitch
+    if (-not $switch) { throw "Hyper-V's '$script:SwitchName' is absent." }
     $directory = Join-Path $VmRoot $Name
     if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
     $disk = Join-Path $directory "$Name.vhdx"
 
     New-VHD -Path $disk -ParentPath $BaseImage -Differencing | Out-Null
     Resize-VHD -Path $disk -SizeBytes 64GB
-    New-VM -Name $Name -Path $VmRoot -Generation 2 -MemoryStartupBytes 8GB -VHDPath $disk -SwitchName $script:SwitchName -BootDevice 'VHD' | Out-Null
+    New-VM -Name $Name -Path $VmRoot -Generation 2 -MemoryStartupBytes 8GB -VHDPath $disk -SwitchName ([string]$switch.Name) -BootDevice 'VHD' | Out-Null
     Set-VM -Name $Name -ProcessorCount 4 -StaticMemory -CheckpointType 'Disabled'
     Set-VMFirmware -VMName $Name -EnableSecureBoot 'On' -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
     Set-VMComPort -VMName $Name -Number 1 -Path "\\.\pipe\$Name-com1"
@@ -224,7 +238,7 @@ function Remove-TestVm {
     $directories = [System.Collections.Generic.List[string]]::new()
     $vm = Get-VM -Name $Name -ErrorAction SilentlyContinue
     if ($vm) {
-        if ([string]$vm.State -ne 'Off') { Stop-VM -Name $Name -TurnOff -Confirm:$false }
+        if ([string]$vm.State -in $script:StoppableStates) { Stop-VM -Name $Name -TurnOff -Confirm:$false }
         $vmPath = ([string]$vm.Path).TrimEnd('\', '/')
         if ($vmPath -and (Split-Path -Leaf $vmPath) -eq $Name) { $directories.Add($vmPath) }
         Remove-VM -Name $Name -Force -Confirm:$false
@@ -249,7 +263,7 @@ function Stop-TestVm {
     Assert-TestVmName -Name $Name
     $vm = Get-VM -Name $Name -ErrorAction SilentlyContinue
     if (-not $vm) { return $false }
-    if ([string]$vm.State -ne 'Off') { Stop-VM -Name $Name -TurnOff -Confirm:$false }
+    if ([string]$vm.State -in $script:StoppableStates) { Stop-VM -Name $Name -TurnOff -Confirm:$false }
     $true
 }
 
@@ -258,7 +272,18 @@ function Dismount-TestVmSeed {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$SeedIso)
     Assert-TestVmName -Name $Name
     Set-VMDvdDrive -VMName $Name -ControllerNumber $script:DvdController -ControllerLocation $script:DvdLocation -Path $null
-    if (Test-Path -LiteralPath $SeedIso) { Remove-Item -LiteralPath $SeedIso -Force }
+    # Hyper-V can hold the file for a moment after the eject.
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        if (-not (Test-Path -LiteralPath $SeedIso)) { return }
+        try {
+            Remove-Item -LiteralPath $SeedIso -Force
+            return
+        }
+        catch {
+            if ($attempt -eq 5) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 
 function Get-TestVmUtcNow {
@@ -266,17 +291,31 @@ function Get-TestVmUtcNow {
     [datetime]::UtcNow
 }
 
-function Open-TestVmSerial {
-    # Internal (mockable). Connects to the named pipe Hyper-V serves for COM1, waiting up
-    # to TimeoutMilliseconds. Returns a session @{ Stream; Reader; Pending }, or $null
-    # when the pipe is not there (yet). Opened for reading: nothing is sent to the guest.
+function Connect-TestVmPipe {
+    # Internal (mockable). A client stream connected to PipeName for reading; throws what
+    # NamedPipeClientStream.Connect throws. Nothing is sent to the guest.
     param([Parameter(Mandatory)][string]$PipeName, [int]$TimeoutMilliseconds = 1000)
     $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', $PipeName, [System.IO.Pipes.PipeDirection]::In, [System.IO.Pipes.PipeOptions]::Asynchronous)
     try { $pipe.Connect($TimeoutMilliseconds) }
-    catch [System.TimeoutException], [System.IO.IOException] {
+    catch {
         $pipe.Dispose()
-        return $null
+        # The .NET exception itself (not PowerShell's MethodInvocationException wrapper),
+        # so the caller's typed catch matches it.
+        throw $_.Exception.GetBaseException()
     }
+    $pipe
+}
+
+function Open-TestVmSerial {
+    # Internal (mockable). Connects to the named pipe Hyper-V serves for COM1, waiting up
+    # to TimeoutMilliseconds. Returns a session @{ Stream; Reader; Pending }, or $null
+    # when the pipe is not there (yet). Access denied throws a message naming the cause.
+    param([Parameter(Mandatory)][string]$PipeName, [int]$TimeoutMilliseconds = 1000)
+    try { $pipe = Connect-TestVmPipe -PipeName $PipeName -TimeoutMilliseconds $TimeoutMilliseconds }
+    catch [System.UnauthorizedAccessException] {
+        throw "Access to the serial pipe \\.\pipe\$PipeName was denied: this account (a non-elevated member of Hyper-V Administrators) could not open the VM's COM1 pipe, so the result cannot be read from it. The VM is kept: read the guest's own log over SSH (cat ~/test-install.log, with the ssh line at the end of this run's log), or run test-vm.ps1 from an elevated terminal."
+    }
+    catch [System.TimeoutException], [System.IO.IOException] { return $null }
     @{ Stream = $pipe; Reader = [System.IO.StreamReader]::new($pipe, [System.Text.UTF8Encoding]::new($false)); Pending = $null }
 }
 
@@ -323,7 +362,8 @@ function Read-TestVmSerial {
         anywhere in a line, so console noise around them does not matter:
         "setup-dev-test-install: ip=<address>" calls OnIp once with the address (empty
         when the guest saw none), "ref=<sha>" is reported, and "PASS" or "FAIL (<step>)"
-        ends the read. Every wait is at most a second, so the whole read is bounded by
+        ends the read. A VM that stays off for 5 s while its pipe is gone ends it as
+        FAIL (powered off). Every wait is at most a second, so the whole read is bounded by
         Timeout and Ctrl+C is honoured.
     .PARAMETER PipeName
         <vm-name>-com1 of a setup-dev-test-<yyyyMMdd-HHmmss> VM; anything else is refused.
@@ -334,7 +374,7 @@ function Read-TestVmSerial {
     .PARAMETER OnIp
         Called once with the guest's address when its ip= line arrives.
     .OUTPUTS
-        'PASS', 'FAIL (<step>)' or 'FAIL (timed out)'.
+        'PASS', 'FAIL (<step>)', 'FAIL (powered off)' or 'FAIL (timed out)'.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -354,43 +394,50 @@ function Read-TestVmSerial {
     $writer = [System.IO.StreamWriter]::new($LogPath, $true, [System.Text.UTF8Encoding]::new($false))
     $writer.NewLine = "`n"
     $writer.AutoFlush = $true
+    $vmName = $PipeName -creplace '-com1\z', ''
     $session = $null
     $ipSeen = $false
+    $offSince = $null
     try {
         $deadline = (Get-TestVmUtcNow).AddMinutes($Timeout)
         while ((Get-TestVmUtcNow) -lt $deadline) {
-            if ($null -eq $session) {
-                $session = Open-TestVmSerial -PipeName $PipeName -TimeoutMilliseconds 1000
-                if ($null -eq $session) {
-                    Start-Sleep -Milliseconds 500
+            if ($null -eq $session) { $session = Open-TestVmSerial -PipeName $PipeName -TimeoutMilliseconds 1000 }
+            if ($null -ne $session) {
+                $read = Read-TestVmSerialLine -Session $session -TimeoutMilliseconds 1000
+                if ($read.Kind -eq 'Idle') { continue }
+                if ($read.Kind -eq 'Line') {
+                    $offSince = $null
+                    $text = $read.Text -replace '[\x00\r]', ''
+                    $writer.WriteLine($text)
+                    if (-not $ipSeen -and $text -match 'setup-dev-test-install: ip=((?:[0-9]{1,3}\.){3}[0-9]{1,3})?') {
+                        $ipSeen = $true
+                        $address = [string]$Matches[1]
+                        if ($OnIp) { $null = & $OnIp $address }
+                    }
+                    elseif ($text -match 'setup-dev-test-install: ref=([0-9a-f]{7,64})') {
+                        Write-Info "The guest is testing commit $($Matches[1])."
+                    }
+                    elseif ($text -match 'setup-dev-test-install: PASS\b') {
+                        return 'PASS'
+                    }
+                    elseif ($text -match 'setup-dev-test-install: FAIL \(([^)]{1,80})\)') {
+                        return "FAIL ($($Matches[1]))"
+                    }
                     continue
                 }
-            }
-            $read = Read-TestVmSerialLine -Session $session -TimeoutMilliseconds 1000
-            if ($read.Kind -eq 'Closed') {
-                # The VM stopped or reset its COM port: reconnect until the deadline.
+                # Closed: the VM stopped or reset its COM port.
                 Close-TestVmSerial -Session $session
                 $session = $null
-                Start-Sleep -Milliseconds 500
-                continue
             }
-            if ($read.Kind -ne 'Line') { continue }
-            $text = $read.Text -replace '[\x00\r]', ''
-            $writer.WriteLine($text)
-            if (-not $ipSeen -and $text -match 'setup-dev-test-install: ip=((?:[0-9]{1,3}\.){3}[0-9]{1,3})?') {
-                $ipSeen = $true
-                $address = [string]$Matches[1]
-                if ($OnIp) { & $OnIp $address }
+            # The pipe is absent or just closed. A VM that stays off will print no marker.
+            $vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
+            if ($vm -and [string]$vm.State -eq 'Off') {
+                $now = Get-TestVmUtcNow
+                if ($null -eq $offSince) { $offSince = $now }
+                elseif (($now - $offSince).TotalSeconds -ge $script:PowerOffGraceSeconds) { return 'FAIL (powered off)' }
             }
-            elseif ($text -match 'setup-dev-test-install: ref=([0-9a-f]{7,64})') {
-                Write-Info "The guest is testing commit $($Matches[1])."
-            }
-            elseif ($text -match 'setup-dev-test-install: PASS\b') {
-                return 'PASS'
-            }
-            elseif ($text -match 'setup-dev-test-install: FAIL \(([^)]{1,80})\)') {
-                return "FAIL ($($Matches[1]))"
-            }
+            else { $offSince = $null }
+            Start-Sleep -Milliseconds 500
         }
         return 'FAIL (timed out)'
     }
@@ -441,6 +488,7 @@ function Receive-TestVmIp {
     else { Write-Warn 'The guest reported no IP address.' }
     try {
         Dismount-TestVmSeed -Name $Run.Name -SeedIso $Run.SeedIso
+        $Run.SeedDetached = $true
         Write-Info 'First boot is over: the seed ISO is detached and deleted.'
     }
     catch { Write-Warn "The seed ISO could not be detached or deleted: $($_.Exception.Message)" }
@@ -485,13 +533,33 @@ function Complete-TestVmRun {
         }
         if ($kept) { $lines.Add("setup-dev-test-vm: result: $result; VM $name is turned off and kept: Start-VM -Name $name to inspect it, pwsh -File script\test-vm.ps1 -Remove to delete it") }
     }
-    if (-not $kept) {
-        $what = if ($result -eq 'PASS') { "VM $name and its files removed" } else { 'no VM was created; the run''s files are removed' }
+    if ($kept -and -not $Run.SeedDetached) {
+        # No ip= line was read: the seed ISO is still attached. Eject and delete it now.
+        try {
+            Dismount-TestVmSeed -Name $name -SeedIso $Run.SeedIso
+            $Run.SeedDetached = $true
+        }
+        catch { $lines.Add("setup-dev-test-vm: the seed ISO could not be detached or deleted: $($_.Exception.Message)") }
+    }
+    if (-not $kept -and $result -eq 'PASS') {
         try {
             Remove-TestVm -Name $name -VmRoot $VmRoot
-            $lines.Add("setup-dev-test-vm: result: $result; $what")
+            $lines.Add("setup-dev-test-vm: result: PASS; VM $name and its files removed")
         }
-        catch { $lines.Add("setup-dev-test-vm: result: $result; removing VM $name failed: $($_.Exception.Message)") }
+        catch { $lines.Add("setup-dev-test-vm: result: PASS; removing VM $name failed: $($_.Exception.Message)") }
+    }
+    elseif (-not $kept) {
+        # No VM to keep: delete only what this run created (the up-front check refused a
+        # run whose paths already existed).
+        try {
+            $created = @($Run.Created)
+            [array]::Reverse($created)
+            foreach ($path in $created) {
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+            }
+            $lines.Add("setup-dev-test-vm: result: $result; no VM was kept; the files this run created are removed")
+        }
+        catch { $lines.Add("setup-dev-test-vm: result: $result; removing this run's files failed: $($_.Exception.Message)") }
     }
     if ($kept -and $Run.Key) {
         if ($Run.Ip) { $lines.Add(('ssh -i "{0}" tester@{1}' -f $Run.Key, $Run.Ip)) }
@@ -505,6 +573,31 @@ function Complete-TestVmRun {
     foreach ($line in $lines) { Write-Info $line }
     if ($result -eq 'PASS') { Write-Ok "PASS. Log: $($Run.Log)" }
     else { Write-Warn "$result. Log: $($Run.Log)" }
+}
+
+function Get-TestVmKeptParent {
+    # Internal. Full paths of the base images the kept test VMs' differencing disks hang
+    # from, so a new base does not delete them. A VM whose disks cannot be read keeps
+    # every base in CacheDir (fail closed).
+    param([Parameter(Mandatory)][string]$CacheDir)
+    $parents = [System.Collections.Generic.List[string]]::new()
+    foreach ($vmName in @(Get-TestVmKept)) {
+        try {
+            foreach ($drive in @(Get-VMHardDiskDrive -VMName $vmName)) {
+                $diskPath = [string]$drive.Path
+                if (-not $diskPath) { continue }
+                $parent = [string](Get-VHD -Path $diskPath).ParentPath
+                if ($parent) { $parents.Add([System.IO.Path]::GetFullPath($parent)) }
+            }
+        }
+        catch {
+            Write-Warn "The disks of $vmName could not be read ($($_.Exception.Message)); every cached base is kept."
+            if (Test-Path -LiteralPath $CacheDir) {
+                foreach ($cached in @(Get-ChildItem -LiteralPath $CacheDir -File -Filter 'base-*.vhdx')) { $parents.Add($cached.FullName) }
+            }
+        }
+    }
+    $parents.ToArray()
 }
 
 function Invoke-TestVmRemoval {
@@ -585,20 +678,36 @@ function Invoke-TestVmCommand {
 
     # Read-TestVmSerial calls $onIp from its own scope; the block finds $testVmRun there
     # through PowerShell's dynamic scoping (the name is unique to this function).
-    $testVmRun = @{ Name = (New-TestVmName); Log = $null; Key = $null; Ip = $null; SeedIso = $null; Result = $null; Error = $null; VmMayExist = $false }
+    $testVmRun = @{
+        Name = (New-TestVmName); Log = $null; Key = $null; Ip = $null; SeedIso = $null; SeedDetached = $false
+        Result = $null; Error = $null; VmMayExist = $false; Created = [System.Collections.Generic.List[string]]::new()
+    }
     $logs = Join-Path $VmRoot 'logs'
+    $cache = Join-Path $VmRoot 'cache'
     $vmDirectory = Join-Path $VmRoot $testVmRun.Name
+    $keyPath = Join-Path $logs $testVmRun.Name
     $testVmRun.Log = Join-Path $logs "$($testVmRun.Name).log"
     $testVmRun.SeedIso = Join-Path $vmDirectory 'seed.iso'
     $onIp = { param([string]$Address) Receive-TestVmIp -Run $testVmRun -Address $Address }
 
+    # Two runs in the same second share a name: refuse before touching anything, so the
+    # cleanup below can never delete another run's VM or files.
+    $taken = @($vmDirectory, $keyPath, "$keyPath.pub" | Where-Object { Test-Path -LiteralPath $_ })
+    if ((Get-VM -Name $testVmRun.Name -ErrorAction SilentlyContinue) -or $taken.Count -gt 0) {
+        Write-Warn "A VM or files named $($testVmRun.Name) already exist (another run started in the same second?). Nothing was changed; run again."
+        return 2
+    }
+
     try {
         New-Item -ItemType Directory -Path $logs -Force | Out-Null
         Write-Info "Test VM $($testVmRun.Name); log: $($testVmRun.Log)"
-        $base = Get-TestVmBaseImage -CacheDir (Join-Path $VmRoot 'cache')
+        $base = Get-TestVmBaseImage -CacheDir $cache -KeepParents @(Get-TestVmKeptParent -CacheDir $cache)
+        $testVmRun.Created.Add($keyPath)
+        $testVmRun.Created.Add("$keyPath.pub")
         $key = New-TestVmSshKey -Directory $logs -Name $testVmRun.Name
         $testVmRun.Key = $key.PrivateKey
-        Write-TestVmSeed -Directory (Join-Path $vmDirectory 'seed') -IsoPath $testVmRun.SeedIso -RunId $testVmRun.Name -Ref $Ref -Profiles $Profiles -PublicKey $key.PublicKey
+        $testVmRun.Created.Add($vmDirectory)
+        $null = Write-TestVmSeed -Directory (Join-Path $vmDirectory 'seed') -IsoPath $testVmRun.SeedIso -RunId $testVmRun.Name -Ref $Ref -Profiles $Profiles -PublicKey $key.PublicKey
         $testVmRun.VmMayExist = $true
         New-TestVm -Name $testVmRun.Name -VmRoot $VmRoot -BaseImage $base -SeedIso $testVmRun.SeedIso | Out-Null
         Start-VM -Name $testVmRun.Name
@@ -606,7 +715,7 @@ function Invoke-TestVmCommand {
         $testVmRun.Result = Read-TestVmSerial -PipeName "$($testVmRun.Name)-com1" -LogPath $testVmRun.Log -Timeout $Timeout -OnIp $onIp
     }
     catch { $testVmRun.Error = $_.Exception.Message }
-    finally { Complete-TestVmRun -Run $testVmRun -VmRoot $VmRoot -Keep:$Keep }
+    finally { $null = Complete-TestVmRun -Run $testVmRun -VmRoot $VmRoot -Keep:$Keep }
 
     if ($testVmRun.Result -eq 'PASS') { return 0 }
     return 1

@@ -91,16 +91,22 @@ function Get-TestVmBaseImage {
         Reads the release from wsl/ubuntu.lock.psd1, fetches that release's SHA256SUMS,
         and looks for <CacheDir>\base-<sha256>.vhdx. When absent it downloads the generic
         server cloud image, requires its SHA-256 to match (a mismatch deletes the download
-        and throws), converts it with qemu-img, deletes the .img and removes older bases.
+        and throws), converts it with qemu-img, deletes the .img and removes older bases,
+        except those in KeepParents. An old base that cannot be deleted is a warning.
         The listing is fetched on every run; the image only when its hash is new.
     .PARAMETER CacheDir
         Cache directory (<VmRoot>\cache). Created when absent.
+    .PARAMETER KeepParents
+        Full paths of bases that kept test VMs' differencing disks depend on; never deleted.
     .OUTPUTS
         The full path of the base .vhdx.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$CacheDir)
+    param(
+        [Parameter(Mandatory)][string]$CacheDir,
+        [AllowEmptyCollection()][string[]]$KeepParents = @()
+    )
 
     $lock = Get-DistroLock
     $number = ([string]$lock.Name) -replace '^Ubuntu-', ''
@@ -139,8 +145,16 @@ function Get-TestVmBaseImage {
         foreach ($leftover in $image, $partial) { Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue }
     }
 
+    # A kept VM's differencing disk needs its parent: deleting it would destroy the evidence
+    # of a FAIL, and a running -Keep VM holds it open.
+    $keep = @(foreach ($parent in $KeepParents) { if ($parent) { [System.IO.Path]::GetFullPath($parent) } })
     foreach ($old in @(Get-ChildItem -LiteralPath $CacheDir -File -Filter 'base-*.vhdx' | Where-Object Name -NE (Split-Path -Leaf $base))) {
-        Remove-Item -LiteralPath $old.FullName -Force
+        if ($keep -contains $old.FullName) {
+            Write-Verbose "Keeping $($old.Name): a kept test VM's disk depends on it."
+            continue
+        }
+        try { Remove-Item -LiteralPath $old.FullName -Force }
+        catch { Write-Warning "Could not delete the old base $($old.FullName): $($_.Exception.Message)" }
     }
     $base
 }
