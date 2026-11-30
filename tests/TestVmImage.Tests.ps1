@@ -1,0 +1,148 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+BeforeAll {
+    $script:Root = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $script:Root 'script/lib/TestVmImage.psm1') -Force
+    $script:ImgBytes = [System.Text.Encoding]::ASCII.GetBytes('fixture cloud image')
+    $script:ImgHash = [System.BitConverter]::ToString(
+        [System.Security.Cryptography.SHA256]::HashData($script:ImgBytes)).Replace('-', '').ToLowerInvariant()
+    $script:ImgName = 'resolute-server-cloudimg-amd64.img'
+    function script:New-Dir { Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')) }
+    function script:Set-Sums {
+        param([string]$Text)
+        $script:SumsText = $Text
+    }
+}
+
+Describe 'Get-TestVmSha256Sums' {
+    It 'parses hash and name, with or without the binary marker' {
+        Mock -ModuleName TestVmImage Get-TestVmText { "$('a' * 64) *one.img`n$('b' * 64)  two.img`n" }
+        $sums = Get-TestVmSha256Sums -Uri 'https://example.invalid/SHA256SUMS'
+        $sums['one.img'] | Should -Be ('a' * 64)
+        $sums['two.img'] | Should -Be ('b' * 64)
+    }
+    It 'throws when a name appears twice' {
+        Mock -ModuleName TestVmImage Get-TestVmText { "$('a' * 64) *one.img`n$('b' * 64) *one.img`n" }
+        { Get-TestVmSha256Sums -Uri 'https://example.invalid/SHA256SUMS' } | Should -Throw '*one.img*'
+    }
+}
+
+Describe 'Get-QemuImgPath' {
+    It 'prefers PATH' {
+        Mock -ModuleName TestVmImage Get-Command { [pscustomobject]@{ Source = 'C:\fake\qemu-img.exe' } }
+        Get-QemuImgPath | Should -Be 'C:\fake\qemu-img.exe'
+    }
+    It 'falls back to Program Files\qemu' {
+        $pf = New-Dir
+        New-Item -ItemType Directory -Path (Join-Path $pf 'qemu') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $pf 'qemu/qemu-img.exe') -Value 'x'
+        $saved = $env:ProgramFiles
+        try {
+            $env:ProgramFiles = $pf
+            Mock -ModuleName TestVmImage Get-Command { $null }
+            Get-QemuImgPath | Should -Be (Join-Path $pf 'qemu/qemu-img.exe')
+        }
+        finally { $env:ProgramFiles = $saved }
+    }
+    It 'returns null when neither exists' {
+        $saved = $env:ProgramFiles
+        try {
+            $env:ProgramFiles = New-Dir
+            Mock -ModuleName TestVmImage Get-Command { $null }
+            Get-QemuImgPath | Should -BeNullOrEmpty
+        }
+        finally { $env:ProgramFiles = $saved }
+    }
+}
+
+Describe 'Get-TestVmBaseImage' {
+    BeforeEach {
+        $script:Cache = New-Dir
+        $script:Sums = "$script:ImgHash *$script:ImgName`n"
+        Mock -ModuleName TestVmImage Get-QemuImgPath { 'C:\fake\qemu-img.exe' }
+        Mock -ModuleName TestVmImage Get-TestVmText { $script:Sums }
+        Mock -ModuleName TestVmImage Invoke-TestVmDownload { [System.IO.File]::WriteAllBytes($OutFile, $script:ImgBytes) }
+        Mock -ModuleName TestVmImage Convert-TestVmImage { Set-Content -LiteralPath $Destination -Value 'vhdx' }
+    }
+
+    It 'downloads, verifies, converts once, names the base by hash and deletes the img' {
+        $path = Get-TestVmBaseImage -CacheDir $script:Cache
+        $path | Should -Be (Join-Path $script:Cache "base-$script:ImgHash.vhdx")
+        Test-Path -LiteralPath $path | Should -BeTrue
+        Get-ChildItem -LiteralPath $script:Cache -Filter '*.img*' | Should -BeNullOrEmpty
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 1 -Exactly
+        Should -Invoke -ModuleName TestVmImage Convert-TestVmImage -Times 1 -Exactly
+    }
+
+    It 'downloads the image from the release directory' {
+        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq "https://cloud-images.ubuntu.com/releases/resolute/release/$script:ImgName"
+        }
+    }
+
+    It 'deletes the download and throws on a hash mismatch, without converting' {
+        $script:Sums = "$('0' * 64) *$script:ImgName`n"
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*SHA256*'
+        Get-ChildItem -LiteralPath $script:Cache | Should -BeNullOrEmpty
+        Should -Invoke -ModuleName TestVmImage Convert-TestVmImage -Times 0 -Exactly
+    }
+
+    It 'throws when SHA256SUMS has no entry for the image' {
+        $script:Sums = "$('a' * 64) *other.img`n"
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw "*$script:ImgName*"
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
+    }
+
+    It 'throws when SHA256SUMS has two entries for the image' {
+        $script:Sums = "$('a' * 64) *$script:ImgName`n$('b' * 64) *$script:ImgName`n"
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw "*$script:ImgName*"
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
+    }
+
+    It 'reuses the base on a second run with the same hash, downloading nothing' {
+        $first = Get-TestVmBaseImage -CacheDir $script:Cache
+        $second = Get-TestVmBaseImage -CacheDir $script:Cache
+        $second | Should -Be $first
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 1 -Exactly
+        Should -Invoke -ModuleName TestVmImage Convert-TestVmImage -Times 1 -Exactly
+    }
+
+    It 'builds a new base for a new hash and removes the old one' {
+        $old = Get-TestVmBaseImage -CacheDir $script:Cache
+        $script:ImgBytes = [System.Text.Encoding]::ASCII.GetBytes('a newer cloud image')
+        $newHash = [System.BitConverter]::ToString(
+            [System.Security.Cryptography.SHA256]::HashData($script:ImgBytes)).Replace('-', '').ToLowerInvariant()
+        $script:Sums = "$newHash *$script:ImgName`n"
+        $new = Get-TestVmBaseImage -CacheDir $script:Cache
+        $new | Should -Be (Join-Path $script:Cache "base-$newHash.vhdx")
+        Test-Path -LiteralPath $new | Should -BeTrue
+        Test-Path -LiteralPath $old | Should -BeFalse
+    }
+
+    It 'throws with the lab message when qemu-img is absent, before downloading' {
+        Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*lab*'
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
+    }
+
+    It 'does not require qemu-img when the base is already cached' {
+        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
+        Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Not -Throw
+    }
+}
+
+Describe 'Convert-TestVmImage' {
+    It 'runs qemu-img convert to a dynamic vhdx' -Skip:(-not $IsWindows) {
+        $dir = New-Dir
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $log = Join-Path $dir 'args.txt'
+        $fake = Join-Path $dir 'qemu-img.cmd'
+        Set-Content -LiteralPath $fake -Value "@echo %* > `"$log`"" -Encoding ascii
+        Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }
+        Convert-TestVmImage -Source 'in.img' -Destination 'out.vhdx'
+        (Get-Content -LiteralPath $log -Raw) | Should -Match 'convert -O vhdx -o subformat=dynamic in.img out.vhdx'
+    }
+}
