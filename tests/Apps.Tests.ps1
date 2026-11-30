@@ -51,7 +51,7 @@ Describe 'catalogue' {
         @{ Profile = 'backup'; Ids = @('restic.restic', 'Rclone.Rclone') }
         @{ Profile = 'productivity-extra'; Ids = @('Google.Chrome', 'Mozilla.Firefox', 'SlackTechnologies.Slack', 'Anthropic.Claude', '9PLM9XGG6VKS', 'OBSProject.OBSStudio', 'mpv.net', 'Tailscale.Tailscale', 'OpenVPNTechnologies.OpenVPN') }
         @{ Profile = 'local-llm'; Ids = @('ElementLabs.LMStudio') }
-        @{ Profile = 'lab'; Ids = @() }
+        @{ Profile = 'lab'; Ids = @('SoftwareFreedomConservancy.QEMU') }
     ) {
         @(Get-AppPackages -Profiles @($Profile) | ForEach-Object { $_.Id }) | Should-BeCollection $Ids
     }
@@ -86,9 +86,10 @@ Describe 'Get-AppPackages' {
         $r[4].Id | Should-Be 'Google.Chrome'
         @($r[4..12] | ForEach-Object { $_.Profile } | Select-Object -Unique) | Should-BeCollection @('productivity-extra')
     }
-    It 'returns an empty array for lab' {
+    It 'returns QEMU for lab (qemu-img builds the test machine disk)' {
         $r = @(Get-AppPackages -Profiles @('lab'))
-        $r.Count | Should-Be 0
+        $r.Count | Should-Be 1
+        $r[0].Id | Should-Be 'SoftwareFreedomConservancy.QEMU'
     }
 }
 

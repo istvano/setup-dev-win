@@ -60,6 +60,30 @@ Describe 'Get-FeatureState' {
     }
 }
 
+Describe 'Test-HyperVAdminMember' {
+    BeforeEach {
+        Mock -ModuleName WindowsFeatures Get-CurrentUserSid { 'S-1-5-21-1-2-3-1001' }
+    }
+    It 'is true when the current user SID is a member of S-1-5-32-578' {
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember {
+            @([pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-9-9-9-500' } }, [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } })
+        } -ParameterFilter { $SID -and $SID.ToString() -eq 'S-1-5-32-578' }
+        Test-HyperVAdminMember | Should-BeTrue
+    }
+    It 'is false when the group does not list the user' {
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember { @([pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-9-9-9-500' } }) }
+        Test-HyperVAdminMember | Should-BeFalse
+    }
+    It 'is false for an empty group' {
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember { @() }
+        Test-HyperVAdminMember | Should-BeFalse
+    }
+    It 'is false when the group cannot be read (for example Hyper-V was never enabled)' {
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember { throw 'Group not found' }
+        Test-HyperVAdminMember | Should-BeFalse
+    }
+}
+
 Describe 'Get-WslVersion' {
     It 'parses the first version from wsl --version' {
         Mock -ModuleName WindowsFeatures Invoke-Native { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@('WSL version: 2.6.1.0', 'Kernel version: 6.6.87.2-1') } }
@@ -106,6 +130,49 @@ Describe 'Enable-Features.ps1' {
                 $script:WslCalls.Add($key)
                 if ($script:WslResults.ContainsKey($key)) { $script:WslResults[$key] } else { @{ ExitCode = 0; Output = 'ok' } }
             }
+        }
+    }
+
+    Context 'AddHyperVAdminSid' {
+        BeforeEach {
+            Mock Write-Host {}
+            Mock Invoke-Dism { @{ ExitCode = 0; Output = 'ok' } }
+            Mock Invoke-WslExe { @{ ExitCode = 0; Output = 'ok' } }
+            $script:AddCalls = [System.Collections.Generic.List[string]]::new()
+            Mock Add-HyperVAdminMember { $script:AddCalls.Add($Sid) }
+        }
+        It 'adds a valid SID to Hyper-V Administrators and runs no dism' {
+            Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1111-2222-3333-1001' | Should-Be 0
+            @($script:AddCalls) | Should-BeCollection @('S-1-5-21-1111-2222-3333-1001')
+            Should-NotInvoke Invoke-Dism
+            Should-NotInvoke Invoke-WslExe
+        }
+        It 'enables features and adds the SID in one run' {
+            Invoke-FeatureRequest -Name @('Microsoft-Hyper-V-All') -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 0
+            @($script:AddCalls).Count | Should-Be 1
+            Should-Invoke Invoke-Dism -Times 1 -Exactly
+        }
+        It 'refuses <Value> with exit 2 and calls nothing' -ForEach @(
+            @{ Value = 'Administrators' }
+            @{ Value = 'S-1-5-32-544;x' }
+            @{ Value = 'S-1-5-32-544 ' }
+            @{ Value = "S-1-5-21-1-2-3-1001`nS-1-5-32-544" }
+            @{ Value = 'S-1' }
+            @{ Value = '' }
+        ) {
+            Invoke-FeatureRequest -AddHyperVAdminSid $Value | Should-Be 2
+            Invoke-FeatureRequest -Name @('Microsoft-Hyper-V-All') -AddHyperVAdminSid $Value | Should-Be 2
+            @($script:AddCalls).Count | Should-Be 0
+            Should-NotInvoke Invoke-Dism
+        }
+        It 'Add-HyperVAdminMember targets the group by its well-known SID' {
+            $script:Src = Get-Content -LiteralPath $script:ElevatedScript -Raw
+            $script:Src | Should-MatchString 'Add-LocalGroupMember\s+-SID\s+''S-1-5-32-578'''
+        }
+        It 'exits 1 and logs when the add fails' {
+            Mock Add-HyperVAdminMember { throw 'access denied' }
+            Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 1
+            (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-MatchString 'access denied'
         }
     }
 
@@ -286,7 +353,7 @@ Describe 'Invoke-FeaturesStage' {
     BeforeAll {
         Import-Module (Join-Path $script:Root 'script/stages/Features.psm1') -Force
         function Initialize-Stage {
-            param([string[]]$States = @('Enabled'), $Wsl = [version]'2.6.1.0', [int]$ElevatedExit = 0, [bool]$RebootPending = $false)
+            param([string[]]$States = @('Enabled'), $Wsl = [version]'2.6.1.0', [int]$ElevatedExit = 0, [bool]$RebootPending = $false, [bool]$HyperVAdmin = $true)
             $map = @{ VirtualMachinePlatform = $States[0] }
             if ($States.Count -gt 1) { $map['Microsoft-Hyper-V-All'] = $States[1] }
             # A closure cannot read the mock's own parameters, so each name gets a filtered mock.
@@ -297,6 +364,8 @@ Describe 'Invoke-FeaturesStage' {
             Mock -ModuleName Features Get-WslVersion { $Wsl }.GetNewClosure()
             Mock -ModuleName Features Invoke-ElevatedScript { $ElevatedExit }.GetNewClosure()
             Mock -ModuleName Features Test-RebootPending { $RebootPending }.GetNewClosure()
+            Mock -ModuleName Features Test-HyperVAdminMember { $HyperVAdmin }.GetNewClosure()
+            Mock -ModuleName Features Get-CurrentUserSid { 'S-1-5-21-1-2-3-1001' }
             Mock -ModuleName Features Get-ElevatedLogPath { $null }
             Mock -ModuleName Features Write-Info {}
             Mock -ModuleName Features Write-Ok {}
@@ -412,5 +481,54 @@ Describe 'Invoke-FeaturesStage' {
         Invoke-FeaturesStage -Context (Get-Ctx) -Plan | Should-Be 'done'
         Should-NotInvoke -ModuleName Features -CommandName Invoke-ElevatedScript
         Should-Invoke -ModuleName Features -CommandName Write-Info -ParameterFilter { $Message -like 'Would enable*VirtualMachinePlatform*' }
+    }
+
+    Context 'lab and Hyper-V Administrators' {
+        BeforeAll {
+            function Get-LabCtx { @{ Profiles = @('core', 'lab'); Plan = $false; Edition = @{ Edition = 'Professional'; IsHome = $false; IsPro = $true } } }
+        }
+        It 'not a member, lab on Pro: one elevated call carrying -AddHyperVAdminSid, then says to sign out' {
+            Initialize-Stage -States @('Enabled', 'Enabled') -HyperVAdmin $false
+            Invoke-FeaturesStage -Context (Get-LabCtx) | Should-Be 'done'
+            Should-Invoke -ModuleName Features -CommandName Invoke-ElevatedScript -Times 1 -Exactly -ParameterFilter {
+                $Name -eq 'Enable-Features' -and ($ArgumentList -join ' ') -eq '-AddHyperVAdminSid S-1-5-21-1-2-3-1001'
+            }
+            Should-Invoke -ModuleName Features -CommandName Write-Info -ParameterFilter { $Message -like '*sign out*' }
+        }
+        It 'not a member and a feature missing: still exactly one elevated call' {
+            Initialize-Stage -States @('Enabled', 'Disabled') -HyperVAdmin $false
+            Invoke-FeaturesStage -Context (Get-LabCtx) | Should-Be 'done'
+            Should-Invoke -ModuleName Features -CommandName Invoke-ElevatedScript -Times 1 -Exactly -ParameterFilter {
+                ($ArgumentList -join ' ') -eq '-Name Microsoft-Hyper-V-All -AddHyperVAdminSid S-1-5-21-1-2-3-1001'
+            }
+        }
+        It 'already a member and features present: no elevated call' {
+            Initialize-Stage -States @('Enabled', 'Enabled') -HyperVAdmin $true
+            Invoke-FeaturesStage -Context (Get-LabCtx) | Should-Be 'done'
+            Should-NotInvoke -ModuleName Features -CommandName Invoke-ElevatedScript
+            Should-NotInvoke -ModuleName Features -CommandName Write-Info -ParameterFilter { $Message -like '*sign out*' }
+        }
+        It 'without lab, never passes -AddHyperVAdminSid' {
+            Initialize-Stage -States @('Disabled') -HyperVAdmin $false
+            Invoke-FeaturesStage -Context (Get-Ctx) | Should-Be 'done'
+            Should-NotInvoke -ModuleName Features -CommandName Invoke-ElevatedScript -ParameterFilter { $ArgumentList -contains '-AddHyperVAdminSid' }
+        }
+        It 'Home with lab: refused, no call' {
+            Initialize-Stage -States @('Enabled', 'Enabled') -HyperVAdmin $false
+            $homeCtx = @{ Profiles = @('core', 'lab'); Plan = $false; Edition = @{ Edition = 'Core'; IsHome = $true; IsPro = $false } }
+            Invoke-FeaturesStage -Context $homeCtx | Should-Be 'failed'
+            Should-NotInvoke -ModuleName Features -CommandName Invoke-ElevatedScript
+        }
+        It 'a failed elevated run does not claim a sign-out is needed' {
+            Initialize-Stage -States @('Enabled', 'Enabled') -HyperVAdmin $false -ElevatedExit 1
+            Invoke-FeaturesStage -Context (Get-LabCtx) | Should-Be 'failed'
+            Should-NotInvoke -ModuleName Features -CommandName Write-Info -ParameterFilter { $Message -like '*sign out*' }
+        }
+        It 'plan says it would add the user and does not elevate' {
+            Initialize-Stage -States @('Enabled', 'Enabled') -HyperVAdmin $false
+            Invoke-FeaturesStage -Context (Get-LabCtx) -Plan | Should-Be 'done'
+            Should-NotInvoke -ModuleName Features -CommandName Invoke-ElevatedScript
+            Should-Invoke -ModuleName Features -CommandName Write-Info -ParameterFilter { $Message -like 'Would add*Hyper-V Administrators*' }
+        }
     }
 }
