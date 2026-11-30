@@ -135,11 +135,11 @@ function Invoke-FeatureRequest {
     param(
         [string[]]$Name = @(),
         [switch]$InstallWsl,
-        [AllowNull()][string]$AddHyperVAdminSid = $null
+        [string]$AddHyperVAdminSid
     )
     # A SID string only: checked, with \z (not $) so a trailing newline cannot pass,
     # before anything runs. A name such as 'Administrators' is refused.
-    $addSid = $PSBoundParameters.ContainsKey('AddHyperVAdminSid') -and $null -ne $AddHyperVAdminSid
+    $addSid = $PSBoundParameters.ContainsKey('AddHyperVAdminSid')
     if ($addSid -and $AddHyperVAdminSid -cnotmatch '\AS-1-\d{1,10}(-\d{1,10}){1,14}\z') {
         Write-ElevatedLine -Level fail -Message "Refusing '$($AddHyperVAdminSid.Trim())': -AddHyperVAdminSid takes a SID string."
         return 2
@@ -196,10 +196,10 @@ function Invoke-ElevatedMain {
     # The script body: runs the request and turns a throw into exit code 1.
     [CmdletBinding()]
     [OutputType([int])]
-    param([string[]]$Name = @(), [switch]$InstallWsl, [AllowNull()][string]$AddHyperVAdminSid = $null)
+    param([string[]]$Name = @(), [switch]$InstallWsl, [string]$AddHyperVAdminSid)
     try {
         $request = @{ Name = $Name; InstallWsl = $InstallWsl }
-        if ($null -ne $AddHyperVAdminSid) { $request.AddHyperVAdminSid = $AddHyperVAdminSid }
+        if ($PSBoundParameters.ContainsKey('AddHyperVAdminSid')) { $request.AddHyperVAdminSid = $AddHyperVAdminSid }
         return [int](Invoke-FeatureRequest @request)
     }
     catch {
