@@ -1,0 +1,27 @@
+#cloud-config
+# Seed for a throwaway test machine. The only key material is the per-run public key;
+# the account is locked and no secret is written here. Deleted with the seed ISO.
+package_update: true
+packages:
+  - git
+ssh_pwauth: false
+users:
+  - name: tester
+    shell: /bin/bash
+    groups: [sudo]
+    lock_passwd: true
+    sudo: "ALL=(ALL:ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGoldenFixtureNotARealKeyxxxxxxxxxxxxxxxxxxxx setup-dev-test
+write_files:
+  - path: /etc/setup-dev-test-machine
+    permissions: "0644"
+    content: |
+      setup-dev-test-20260101-000000
+runcmd:
+  - |
+    echo "setup-dev-test-install: ip=$(hostname -I | awk '{print $1}')" > /dev/ttyS0
+  - |
+    sudo -u tester -H mkdir -p /home/tester/workspace && sudo -u tester -H git clone https://github.com/istvano/setup-dev-linux-wsl /home/tester/workspace/setup-dev-linux-wsl && sudo -u tester -H git -C /home/tester/workspace/setup-dev-linux-wsl checkout main || { echo "setup-dev-test-install: FAIL (clone)" > /dev/ttyS0; exit 1; }
+  - |
+    systemd-run --no-block --collect --unit=setup-dev-test-install --uid=tester --setenv=HOME=/home/tester --working-directory=/home/tester/workspace/setup-dev-linux-wsl --property=StandardOutput=file:/dev/ttyS0 --property=StandardError=file:/dev/ttyS0 /home/tester/workspace/setup-dev-linux-wsl/script/test-install --profiles core,dev
