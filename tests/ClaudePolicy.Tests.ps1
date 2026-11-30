@@ -10,13 +10,13 @@ BeforeAll {
     function script:Get-FreshPolicy {
         Read-ClaudePolicy -Path $script:Declared
     }
-    $script:ExpectedCommands = @(
-        @('npx', '-y', '@upstash/context7-mcp@4.9.1'),
-        @('uvx', 'mcp-server-fetch@2026.11.27'),
-        @('uvx', 'mcp-server-git@2026.11.27'),
-        @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0'),
-        @('npx', '-y', 'mcp-remote@0.17.2', 'https://mcp.atlassian.com/v1/sse'),
-        @('npx', '-y', 'slack-mcp-server@1.3.0')
+    $script:ExpectedEntries = @(
+        @{ serverCommand = @('npx', '-y', '@upstash/context7-mcp@4.9.1') },
+        @{ serverCommand = @('uvx', 'mcp-server-fetch@2026.11.27') },
+        @{ serverCommand = @('uvx', 'mcp-server-git@2026.11.27') },
+        @{ serverCommand = @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0') },
+        @{ serverUrl = 'https://mcp.atlassian.com/v2/mcp' },
+        @{ serverCommand = @('npx', '-y', 'slack-mcp-server@1.3.0') }
     )
 }
 
@@ -35,13 +35,18 @@ Describe 'the declared policy file' {
             'allowManagedMcpServersOnly', 'allowedMcpServers', 'deniedMcpServers', 'wslInheritsWindowsSettings')
     }
 
-    It 'allows exactly the six approved commands, in order' {
+    It 'allows exactly the six approved entries, in order' {
         $json = Get-Content -LiteralPath $script:Declared -Raw | ConvertFrom-Json
         $entries = @($json.allowedMcpServers)
         $entries.Count | Should-Be 6
         for ($i = 0; $i -lt 6; $i++) {
-            @($entries[$i].PSObject.Properties.Name) | Should-BeCollection @('serverCommand')
-            @($entries[$i].serverCommand) | Should-BeCollection $script:ExpectedCommands[$i]
+            $key = @($script:ExpectedEntries[$i].Keys)[0]
+            @($entries[$i].PSObject.Properties.Name) | Should-BeCollection @($key)
+            if ($key -eq 'serverUrl') {
+                $entries[$i].serverUrl | Should-Be $script:ExpectedEntries[$i].serverUrl
+            } else {
+                @($entries[$i].serverCommand) | Should-BeCollection $script:ExpectedEntries[$i].serverCommand
+            }
         }
     }
 
@@ -88,6 +93,30 @@ Describe 'Test-ClaudePolicyCatalogue' {
         $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
         $problems.Count | Should-Be 1
         $problems[0] | Should-BeLikeString '*exactly one key*'
+    }
+
+    It 'names a wildcard host in a serverUrl' {
+        $policy = Get-FreshPolicy
+        $policy.allowedMcpServers += @{ serverUrl = 'https://*.atlassian.com/*' }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*wildcard*'
+    }
+
+    It 'names a wildcard path in a serverUrl' {
+        $policy = Get-FreshPolicy
+        $policy.allowedMcpServers += @{ serverUrl = 'https://mcp.atlassian.com/*' }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*wildcard*'
+    }
+
+    It 'names an http serverUrl' {
+        $policy = Get-FreshPolicy
+        $policy.allowedMcpServers += @{ serverUrl = 'http://mcp.atlassian.com/v2/mcp' }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*https://*'
     }
 
     It 'names an @latest package spec' {
