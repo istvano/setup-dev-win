@@ -52,7 +52,7 @@ Describe 'TestVm' {
     }
 
     Describe 'Test-TestVmName' {
-        It 'accepts setup-dev-test-<yyyyMMdd-HHmmss>' {
+        It 'accepts setup-dev-test-yyyyMMdd-HHmmss' {
             Test-TestVmName -Name 'setup-dev-test-20261130-101500' | Should -BeTrue
         }
         It 'refuses <_>' -ForEach @('prod', 'setup-dev-test-old', 'setup-dev-test-20261130-101500x', "setup-dev-test-20261130-101500`n", 'Setup-Dev-Test-20261130-101500', 'setup-dev-test-20261130-1015', 'xsetup-dev-test-20261130-101500', '') {
@@ -255,6 +255,9 @@ Describe 'TestVm' {
             $script:Log = Join-Path (Join-Path (New-Dir) 'logs') 'serial.log'
             $script:Seen = [System.Collections.Generic.List[string]]::new()
             $script:OnIp = { param($Address) $script:Seen.Add($Address) }
+            # A fake clock (10 s per reading) also where no test needs it: a missed marker
+            # then ends the read after a few hundred loops instead of hanging for an hour.
+            Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddSeconds(10); $script:F.Now }
             # The pipe stream: each connection serves the next text, then the pipe is gone.
             Mock -ModuleName TestVm Open-TestVmSerial {
                 if ($script:F.Connections -ge $script:F.Serial.Count) { return $null }
@@ -327,7 +330,7 @@ Describe 'TestVm' {
         }
         It 'reads lines from a named pipe server and reports Closed at its end' -Skip:(-not $IsWindows) {
             $pipe = "setup-dev-test-pipe-$([guid]::NewGuid().ToString('N'))"
-            $server = [System.IO.Pipes.NamedPipeServerStream]::new($pipe, [System.IO.Pipes.PipeDirection]::Out, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
+            $server = [System.IO.Pipes.NamedPipeServerStream]::new($pipe, [System.IO.Pipes.PipeDirection]::Out, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous, 4096, 4096)
             $session = $null
             try {
                 $waiting = $server.WaitForConnectionAsync()
@@ -335,11 +338,13 @@ Describe 'TestVm' {
                 $session | Should -Not -BeNullOrEmpty
                 $waiting.Wait(5000) | Should -BeTrue
                 $bytes = [System.Text.Encoding]::ASCII.GetBytes("noise`r`nsetup-dev-test-install: PASS`r`n")
-                $server.Write($bytes, 0, $bytes.Length)
-                $server.Flush()
+                # Written asynchronously and never flushed: a pipe write or Flush (FlushFileBuffers)
+                # may wait for the reader, and the reader runs on this same thread below.
+                $writing = $server.WriteAsync($bytes, 0, $bytes.Length)
                 $first = InModuleScope TestVm -Parameters @{ Session = $session } { param($Session) Read-TestVmSerialLine -Session $Session -TimeoutMilliseconds 5000 }
                 $second = InModuleScope TestVm -Parameters @{ Session = $session } { param($Session) Read-TestVmSerialLine -Session $Session -TimeoutMilliseconds 5000 }
                 $idle = InModuleScope TestVm -Parameters @{ Session = $session } { param($Session) Read-TestVmSerialLine -Session $Session -TimeoutMilliseconds 100 }
+                $writing.Wait(5000) | Should -BeTrue
                 $server.Dispose()
                 $closed = InModuleScope TestVm -Parameters @{ Session = $session } { param($Session) Read-TestVmSerialLine -Session $Session -TimeoutMilliseconds 5000 }
                 $first.Kind | Should -Be 'Line'
@@ -372,6 +377,9 @@ Describe 'TestVm' {
                 Now = [datetime]::new(2026, 11, 30, 10, 15, 0, [System.DateTimeKind]::Utc)
             }
             Mock -ModuleName TestVm Assert-TestVmPrerequisite { }
+            # A fake clock (10 s per reading) also where no test needs it: a missed marker
+            # then ends the read after a few hundred loops instead of hanging for an hour.
+            Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddSeconds(10); $script:F.Now }
             Mock -ModuleName TestVm Get-Date { [datetime]::new(2026, 11, 30, 10, 15, 0) }
             Mock -ModuleName TestVm Get-TestVmBaseImage { Join-Path $CacheDir 'base-fixture.vhdx' }
             Mock -ModuleName TestVm New-TestVmSshKey {
