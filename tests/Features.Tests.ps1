@@ -63,6 +63,19 @@ Describe 'Get-FeatureState' {
 Describe 'Test-HyperVAdminMember' {
     BeforeEach {
         Mock -ModuleName WindowsFeatures Get-CurrentUserSid { 'S-1-5-21-1-2-3-1001' }
+        Mock -ModuleName WindowsFeatures Get-CurrentTokenGroupSid { @('S-1-5-32-545') }
+    }
+    It 'is true when the token already holds S-1-5-32-578, without reading the group' {
+        Mock -ModuleName WindowsFeatures Get-CurrentTokenGroupSid { @('S-1-5-32-545', 'S-1-5-32-578') }
+        # Get-LocalGroupMember fails on a group with an orphaned or Entra member.
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember { throw 'Failed to compare two elements in the array.' }
+        Test-HyperVAdminMember | Should-BeTrue
+        Should-NotInvoke -ModuleName WindowsFeatures -CommandName Get-LocalGroupMember
+    }
+    It 'reads the group when the token cannot be read' {
+        Mock -ModuleName WindowsFeatures Get-CurrentTokenGroupSid { throw 'no token' }
+        Mock -ModuleName WindowsFeatures Get-LocalGroupMember { @([pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }) }
+        Test-HyperVAdminMember | Should-BeTrue
     }
     It 'is true when the current user SID is a member of S-1-5-32-578' {
         Mock -ModuleName WindowsFeatures Get-LocalGroupMember {
@@ -81,6 +94,17 @@ Describe 'Test-HyperVAdminMember' {
     It 'is false when the group cannot be read (for example Hyper-V was never enabled)' {
         Mock -ModuleName WindowsFeatures Get-LocalGroupMember { throw 'Group not found' }
         Test-HyperVAdminMember | Should-BeFalse
+    }
+}
+
+Describe 'Get-LabProfileText' {
+    It 'keeps the given profiles and adds lab: <Profiles> -> <Expected>' -ForEach @(
+        @{ Profiles = 'core,dev'; Expected = 'core,dev,lab' }
+        @{ Profiles = 'core,lab,dev'; Expected = 'core,lab,dev' }
+        @{ Profiles = ' core , dev ,'; Expected = 'core,dev,lab' }
+        @{ Profiles = ''; Expected = '<your profiles>,lab' }
+    ) {
+        Get-LabProfileText -Profiles $Profiles | Should-Be $Expected
     }
 }
 
@@ -141,6 +165,10 @@ Describe 'Enable-Features.ps1' {
             $script:AddCalls = [System.Collections.Generic.List[string]]::new()
             Mock Add-HyperVAdminMember { $script:AddCalls.Add($Sid) }
         }
+        It 'adds an Entra ID user SID (S-1-12-1-...)' {
+            Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-12-1-1111-2222-3333-4444' | Should-Be 0
+            @($script:AddCalls) | Should-BeCollection @('S-1-12-1-1111-2222-3333-4444')
+        }
         It 'adds a valid SID to Hyper-V Administrators and runs no dism' {
             Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1111-2222-3333-1001' | Should-Be 0
             @($script:AddCalls) | Should-BeCollection @('S-1-5-21-1111-2222-3333-1001')
@@ -159,6 +187,18 @@ Describe 'Enable-Features.ps1' {
             @{ Value = "S-1-5-21-1-2-3-1001`nS-1-5-32-544" }
             @{ Value = 'S-1' }
             @{ Value = '' }
+            # SID strings, but not one user account: Everyone, Authenticated Users, Users,
+            # Administrators, LocalSystem, a domain SID without a RID, lowercase, and
+            # non-ASCII digits (which \d would match).
+            @{ Value = 'S-1-1-0' }
+            @{ Value = 'S-1-5-11' }
+            @{ Value = 'S-1-5-32-545' }
+            @{ Value = 'S-1-5-32-544' }
+            @{ Value = 'S-1-5-18' }
+            @{ Value = 'S-1-5-21-1-2-3' }
+            @{ Value = 's-1-5-21-1-2-3-1001' }
+            @{ Value = 'S-1-12-1-1-2-3' }
+            @{ Value = "S-1-5-21-1-2-3-$([char]0x0661)001" }
         ) {
             Invoke-FeatureRequest -AddHyperVAdminSid $Value | Should-Be 2
             Invoke-FeatureRequest -Name @('Microsoft-Hyper-V-All') -AddHyperVAdminSid $Value | Should-Be 2
@@ -404,6 +444,12 @@ Describe 'Invoke-FeaturesStage' {
     It 'fails when the elevated script fails' {
         Initialize-Stage -States @('Disabled') -ElevatedExit 1
         Invoke-FeaturesStage -Context (Get-Ctx) | Should-Be 'failed'
+    }
+
+    It 'a refusal (exit 2) names both causes: a feature name not allowlisted or a SID that is not a user account' {
+        Initialize-Stage -States @('Disabled') -ElevatedExit 2
+        Invoke-FeaturesStage -Context (Get-Ctx) | Should-Be 'failed'
+        Should-Invoke -ModuleName Features -CommandName Write-Warn -Times 1 -Exactly -ParameterFilter { $Message -like '*refused*feature name*not allowlisted*SID*not a user account*' }
     }
 
     It 'after a failed elevated run prints only the new elevated.log lines' {

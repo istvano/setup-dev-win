@@ -55,6 +55,9 @@ Describe 'New-TestVmUserData' {
         $text | Should -Match '--property=StandardOutput=file:/dev/ttyS0'
         $text | Should -Match '--property=StandardError=file:/dev/ttyS0'
     }
+    It 'sets the serial console to 115200 baud before the launch' {
+        (Get-UserData) | Should -Match '(?m)^    stty -F /dev/ttyS0 115200 \|\| true; systemd-run --no-block '
+    }
     It 'never runs script/test-install directly from runcmd' {
         $runcmd = ((Get-UserData) -split "`n" | Where-Object { $_ -match 'script/test-install' -and $_ -notmatch '^\s*#' })
         @($runcmd).Count | Should -BeGreaterThan 0
@@ -128,6 +131,35 @@ Describe 'New-TestVmMetaData' {
     }
 }
 
+Describe 'Get-TestVmSshKeygenPath' {
+    It 'prefers PATH' {
+        Mock -ModuleName TestVmSeed Get-Command { [pscustomobject]@{ Source = 'C:\fake\ssh-keygen.exe' } }
+        Get-TestVmSshKeygenPath | Should -Be 'C:\fake\ssh-keygen.exe'
+    }
+    It 'falls back to the inbox System32\OpenSSH' {
+        $root = New-Dir
+        $null = New-Item -ItemType Directory -Path (Join-Path (Join-Path $root 'System32') 'OpenSSH') -Force
+        $inbox = Join-Path (Join-Path (Join-Path $root 'System32') 'OpenSSH') 'ssh-keygen.exe'
+        Set-Content -LiteralPath $inbox -Value 'x'
+        $saved = $env:SystemRoot
+        try {
+            $env:SystemRoot = $root
+            Mock -ModuleName TestVmSeed Get-Command { $null }
+            Get-TestVmSshKeygenPath | Should -Be $inbox
+        }
+        finally { $env:SystemRoot = $saved }
+    }
+    It 'returns null when neither exists' {
+        $saved = $env:SystemRoot
+        try {
+            $env:SystemRoot = New-Dir
+            Mock -ModuleName TestVmSeed Get-Command { $null }
+            Get-TestVmSshKeygenPath | Should -BeNullOrEmpty
+        }
+        finally { $env:SystemRoot = $saved }
+    }
+}
+
 Describe 'New-TestVmSshKey' {
     It 'generates through ssh-keygen, restricts the private key and returns both halves' {
         Mock -ModuleName TestVmSeed Invoke-TestVmSshKeygen {
@@ -155,9 +187,13 @@ Describe 'New-TestVmSshKey' {
     It 'rejects a key name with a path or shell characters' {
         { New-TestVmSshKey -Directory (New-Dir) -Name '..\evil' } | Should -Throw
     }
-    It 'passes ed25519 and an empty passphrase to ssh-keygen' {
+    It 'passes ed25519 and an empty passphrase to the ssh-keygen it found' {
         $text = Get-Content -LiteralPath (Join-Path $script:Root 'script/lib/TestVmSeed.psm1') -Raw
-        $text | Should -Match "ssh-keygen -q -t ed25519 -N '' "
+        $text | Should -Match "& \`$keygen -q -t ed25519 -N '' "
+    }
+    It 'throws naming the OpenSSH Client when ssh-keygen is missing' {
+        Mock -ModuleName TestVmSeed Get-TestVmSshKeygenPath { $null }
+        { InModuleScope TestVmSeed { Invoke-TestVmSshKeygen -Path 'unused' } } | Should -Throw '*ssh-keygen*OpenSSH Client*'
     }
     It 'leaves only the current user on the private key (Windows)' -Skip:(-not $IsWindows) {
         $file = New-Dir

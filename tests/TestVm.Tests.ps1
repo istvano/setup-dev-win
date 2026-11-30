@@ -23,6 +23,7 @@ BeforeAll {
         'Get-VMSwitch' = { [CmdletBinding()] param([string[]]$Name, [string]$Id) throw 'stub: mock Get-VMSwitch' }
         'Get-VMHardDiskDrive' = { [CmdletBinding()] param([string[]]$VMName) throw 'stub: mock Get-VMHardDiskDrive' }
         'Get-VHD' = { [CmdletBinding()] param([string[]]$Path) throw 'stub: mock Get-VHD' }
+        'Get-VMNetworkAdapter' = { [CmdletBinding()] param([string[]]$VMName) throw 'stub: mock Get-VMNetworkAdapter' }
     }
     foreach ($command in $stubs.Keys) {
         if (-not (Get-Command -Name $command -ErrorAction SilentlyContinue)) {
@@ -49,6 +50,8 @@ Describe 'TestVm' {
         Mock -ModuleName TestVm Get-VMSwitch { [pscustomobject]@{ Name = 'Default Switch' } }
         Mock -ModuleName TestVm Get-VMHardDiskDrive { }
         Mock -ModuleName TestVm Get-VHD { }
+        # Hyper-V reports the MAC as 12 hex digits without separators.
+        Mock -ModuleName TestVm Get-VMNetworkAdapter { [pscustomobject]@{ MacAddress = '00155D0A1B2C' } }
         Mock -ModuleName TestVm Start-Sleep { }
         Mock -ModuleName TestVm Write-Info { }
         Mock -ModuleName TestVm Write-Ok { }
@@ -83,6 +86,7 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Test-HyperVAdminMember { $true }
             Mock -ModuleName TestVm Test-TestVmDrive { $true }
             Mock -ModuleName TestVm Get-QemuImgPath { 'C:\fake\qemu-img.exe' }
+            Mock -ModuleName TestVm Get-TestVmSshKeygenPath { 'C:\fake\ssh-keygen.exe' }
             Mock -ModuleName TestVm Get-SetupSetting { 'core,dev' }
         }
 
@@ -116,10 +120,15 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Get-SetupSetting { $null }
             { Assert-TestVmPrerequisite -VmRoot 'Q:\x' } | Should -Throw '*-Profiles <your profiles>,lab*'
         }
+        It 'refuses when ssh-keygen (OpenSSH Client) is missing, naming the capability and Settings' {
+            Mock -ModuleName TestVm Get-TestVmSshKeygenPath { $null }
+            { Assert-TestVmPrerequisite -VmRoot 'Q:\x' } | Should -Throw '*ssh-keygen*OpenSSH Client*Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0*Optional features*'
+        }
         It '-ForRemove checks only Hyper-V and the token' {
             Mock -ModuleName TestVm Get-VMSwitch { $null }
             Mock -ModuleName TestVm Test-TestVmDrive { $false }
             Mock -ModuleName TestVm Get-QemuImgPath { $null }
+            Mock -ModuleName TestVm Get-TestVmSshKeygenPath { $null }
             { Assert-TestVmPrerequisite -VmRoot 'Q:\x' -ForRemove } | Should -Not -Throw
             Mock -ModuleName TestVm Test-TestVmHyperV { $false }
             { Assert-TestVmPrerequisite -VmRoot 'Q:\x' -ForRemove } | Should -Throw '*Hyper-V is not available*'
@@ -134,6 +143,7 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Test-HyperVAdminMember { $true }
             Mock -ModuleName TestVm Test-TestVmDrive { $true }
             Mock -ModuleName TestVm Get-QemuImgPath { 'C:\fake\qemu-img.exe' }
+            Mock -ModuleName TestVm Get-TestVmSshKeygenPath { 'C:\fake\ssh-keygen.exe' }
             Mock -ModuleName TestVm Get-SetupSetting { 'core,dev' }
             Mock -ModuleName TestVm Get-TestVmBaseImage { throw 'must not be reached' }
             Mock -ModuleName TestVm New-TestVmSshKey { throw 'must not be reached' }
@@ -146,6 +156,7 @@ Describe 'TestVm' {
             @{ Case = 'the Default Switch is absent'; Break = 'Switch'; Expected = '*''Default Switch'' is absent*' }
             @{ Case = 'the -VmRoot drive is absent'; Break = 'Drive'; Expected = '*-VmRoot*Q:\Hyper-V\setup-dev-test*' }
             @{ Case = 'qemu-img.exe is not found'; Break = 'Qemu'; Expected = '*qemu-img.exe was not found*-Profiles core,dev,lab*' }
+            @{ Case = 'ssh-keygen (OpenSSH Client) is not found'; Break = 'SshKeygen'; Expected = '*ssh-keygen*Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0*' }
         ) {
             switch ($Break) {
                 'HyperV' { Mock -ModuleName TestVm Test-TestVmHyperV { $false } }
@@ -157,6 +168,7 @@ Describe 'TestVm' {
                 'Switch' { Mock -ModuleName TestVm Get-VMSwitch { $null } }
                 'Drive' { Mock -ModuleName TestVm Test-TestVmDrive { $false } }
                 'Qemu' { Mock -ModuleName TestVm Get-QemuImgPath { $null } }
+                'SshKeygen' { Mock -ModuleName TestVm Get-TestVmSshKeygenPath { $null } }
             }
             Invoke-TestVmCommand -VmRoot 'Q:\Hyper-V\setup-dev-test' | Should -Be 2
             Should -Invoke -ModuleName TestVm Write-Warn -Times 1 -Exactly -ParameterFilter { $Message -like $Expected }
@@ -264,6 +276,30 @@ Describe 'TestVm' {
             Should -Invoke -ModuleName TestVm Stop-VM -Times ([int]$Stops) -Exactly
             Should -Invoke -ModuleName TestVm Remove-VM -Times 1 -Exactly
         }
+        It 'Remove-TestVm retries the directory delete while Hyper-V still holds a file in it' {
+            $root = New-Dir
+            $script:F = @{ Dir = Join-Path $root $script:Name; Attempts = 0 }
+            $null = New-Item -ItemType Directory -Path $script:F.Dir -Force
+            Set-Content -LiteralPath (Join-Path $script:F.Dir "$script:Name.vhdx") -Value 'disk'
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = 'Off'; Path = $script:F.Dir } }
+            Mock -ModuleName TestVm Remove-Item {
+                $script:F.Attempts++
+                if ($script:F.Attempts -lt 3) { throw 'The process cannot access the file because it is being used by another process.' }
+                [System.IO.Directory]::Delete("$LiteralPath", $true)
+            } -ParameterFilter { "$LiteralPath" -eq $script:F.Dir }
+            Remove-TestVm -Name $script:Name
+            Should -Invoke -ModuleName TestVm Remove-Item -Times 3 -Exactly -ParameterFilter { "$LiteralPath" -eq $script:F.Dir }
+            Test-Path -LiteralPath $script:F.Dir | Should -BeFalse
+        }
+        It 'Remove-TestVm gives up on the directory after five attempts and says so' {
+            $root = New-Dir
+            $script:F = @{ Dir = Join-Path $root $script:Name }
+            $null = New-Item -ItemType Directory -Path $script:F.Dir -Force
+            Mock -ModuleName TestVm Get-VM { [pscustomobject]@{ Name = 'setup-dev-test-20261130-101500'; State = 'Off'; Path = $script:F.Dir } }
+            Mock -ModuleName TestVm Remove-Item { throw 'still in use' } -ParameterFilter { "$LiteralPath" -eq $script:F.Dir }
+            { Remove-TestVm -Name $script:Name } | Should -Throw '*still in use*'
+            Should -Invoke -ModuleName TestVm Remove-Item -Times 5 -Exactly -ParameterFilter { "$LiteralPath" -eq $script:F.Dir }
+        }
         It 'Remove-TestVm leaves a VM path alone when its last segment is not the VM name' {
             $script:F = @{ Shared = New-Dir }
             $null = New-Item -ItemType Directory -Path $script:F.Shared -Force
@@ -357,6 +393,11 @@ Describe 'TestVm' {
             Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddMinutes(1); $script:F.Now }
             Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 5 | Should -BeExactly 'FAIL (timed out)'
         }
+        It 'returns FAIL (serial access denied) when this account may not open the pipe, without retrying' {
+            Mock -ModuleName TestVm Open-TestVmSerial { throw [System.UnauthorizedAccessException]::new('Access to the serial pipe was denied.') }
+            Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 60 | Should -BeExactly 'FAIL (serial access denied)'
+            Should -Invoke -ModuleName TestVm Open-TestVmSerial -Times 1 -Exactly
+        }
         It 'returns only the result even when -OnIp writes output' {
             $script:F.Serial.Add($script:PassText)
             $result = @(Read-TestVmSerial -PipeName "$script:Name-com1" -LogPath $script:Log -Timeout 60 -OnIp { param($Address) "stray $Address" })
@@ -391,7 +432,7 @@ Describe 'TestVm' {
     Describe 'Open-TestVmSerial' {
         It 'Open-TestVmSerial names the cause when access to the pipe is denied' {
             Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.UnauthorizedAccessException]::new('Access to the path is denied.') }
-            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw '*setup-dev-test-20261130-101500-com1 was denied*non-elevated member of Hyper-V Administrators*SSH*'
+            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw -ExceptionType ([System.UnauthorizedAccessException]) '*setup-dev-test-20261130-101500-com1 was denied*'
         }
         It 'Open-TestVmSerial returns $null while the pipe is not there' {
             Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.TimeoutException]::new('The operation has timed out.') }
@@ -542,6 +583,8 @@ Describe 'TestVm' {
             Test-Path -LiteralPath $script:F.KeyPath | Should -BeTrue
             $lines = @(Get-Content -LiteralPath $script:F.Log)
             ($lines -join "`n") | Should -Match 'setup-dev-test-vm: result: FAIL \(verify\)'
+            # The IP may change when the kept VM is started again: the MAC finds it.
+            ($lines -join "`n") | Should -Match ([regex]::Escape('Get-NetNeighbor -LinkLayerAddress 00-15-5D-0A-1B-2C'))
             $lines[-1] | Should -BeExactly ('ssh -i "{0}" tester@192.0.2.10' -f $script:F.KeyPath)
         }
         It 'no marker before -Timeout: FAIL (timed out), the VM is turned off and kept, exit 1' {
@@ -552,7 +595,13 @@ Describe 'TestVm' {
             Test-Path -LiteralPath $script:F.VmDir | Should -BeTrue
             $lines = @(Get-Content -LiteralPath $script:F.Log)
             ($lines -join "`n") | Should -Match 'setup-dev-test-vm: result: FAIL \(timed out\)'
-            $lines[-1] | Should -Match 'IP was not seen.*Hyper-V Manager'
+            $lines[-1] | Should -BeExactly ('ssh -i "{0}" tester@setup-dev-test-20261130-101500.mshome.net' -f $script:F.KeyPath)
+            $text = $lines -join "`n"
+            $text | Should -Match 'IP was not seen'
+            $text | Should -Match 'MAC 00-15-5D-0A-1B-2C'
+            $text | Should -Match ([regex]::Escape('Get-NetNeighbor -LinkLayerAddress 00-15-5D-0A-1B-2C'))
+            $text | Should -Match ([regex]::Escape('vEthernet (Default Switch)'))
+            $text | Should -Not -Match 'Hyper-V Manager'
             # No ip= line was read, so the kept VM's seed ISO is ejected and deleted at the end.
             Should -Invoke -ModuleName TestVm Set-VMDvdDrive -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrEmpty($Path) }
             Test-Path -LiteralPath (Join-Path $script:F.VmDir 'seed.iso') | Should -BeFalse
@@ -564,6 +613,34 @@ Describe 'TestVm' {
             Should -Invoke -ModuleName TestVm Stop-VM -Times 0 -Exactly
             Test-Path -LiteralPath $script:F.VmDir | Should -BeTrue
             Get-Content -LiteralPath $script:F.Log -Raw | Should -Match 'setup-dev-test-vm: result: FAIL \(powered off\)'
+        }
+        It 'serial access denied: the VM is left running with its seed attached, exit 1, and the log says how to reach it' {
+            Mock -ModuleName TestVm Open-TestVmSerial { throw [System.UnauthorizedAccessException]::new('Access to the serial pipe was denied.') }
+            Invoke-TestVmCommand -VmRoot $script:F.Root | Should -Be 1
+            Should -Invoke -ModuleName TestVm Stop-VM -Times 0 -Exactly
+            Should -Invoke -ModuleName TestVm Set-VMDvdDrive -Times 0 -Exactly
+            Should -Invoke -ModuleName TestVm Remove-VM -Times 0 -Exactly
+            $script:F.Vm.State | Should -Be 'Running'
+            Test-Path -LiteralPath (Join-Path $script:F.VmDir 'seed.iso') | Should -BeTrue
+            Test-Path -LiteralPath $script:F.KeyPath | Should -BeTrue
+            $lines = @(Get-Content -LiteralPath $script:F.Log)
+            $text = $lines -join "`n"
+            $text | Should -Match 'setup-dev-test-vm: result: FAIL \(serial access denied\)'
+            $text | Should -Match 'left running'
+            $text | Should -Match ([regex]::Escape('Get-NetNeighbor -LinkLayerAddress 00-15-5D-0A-1B-2C'))
+            $text | Should -Match ([regex]::Escape('cat ~/test-install.log'))
+            $text | Should -Match 'or re-run from an elevated terminal'
+            $text | Should -Not -Match 'setup-dev-test-vm: error:'
+            $lines[-1] | Should -BeExactly ('ssh -i "{0}" tester@setup-dev-test-20261130-101500.mshome.net' -f $script:F.KeyPath)
+            Should -Invoke -ModuleName TestVm Write-Warn -ParameterFilter { $Message -like 'FAIL (serial access denied)*' }
+        }
+        It 'a MAC that cannot be read still ends the log with the ssh line to <vm-name>.mshome.net' {
+            Mock -ModuleName TestVm Get-VMNetworkAdapter { throw 'adapter unreadable' }
+            Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddMinutes(1); $script:F.Now }
+            Invoke-TestVmCommand -VmRoot $script:F.Root -Timeout 5 | Should -Be 1
+            $lines = @(Get-Content -LiteralPath $script:F.Log)
+            ($lines -join "`n") | Should -Match 'MAC could not be read'
+            $lines[-1] | Should -BeExactly ('ssh -i "{0}" tester@setup-dev-test-20261130-101500.mshome.net' -f $script:F.KeyPath)
         }
         It 'exits exactly 0 on PASS even when the seed writer emits output' {
             Mock -ModuleName TestVm New-TestVmSeedIso {

@@ -153,7 +153,15 @@ Describe 'Invoke-VerifyChecks' {
         $script:Lines.Clear()
         $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
         $null = Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'lab'))
-        (Test-Line 'FAIL *run pwsh -File script\setup.ps1 -Stage features -Profiles lab.*') | Should-BeTrue
+        (Test-Line 'FAIL *run pwsh -File script\setup.ps1 -Stage features -Profiles core,lab.*') | Should-BeTrue
+    }
+
+    It 'check 2: with lab the hint keeps every recorded profile, never -Profiles lab alone' {
+        $script:Features.VirtualMachinePlatform = 'Disabled'
+        $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
+        $null = Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'dev', 'security', 'lab'))
+        (Test-Line 'FAIL *-Stage features -Profiles core,dev,security,lab.*') | Should-BeTrue
+        (Test-Line '*-Profiles lab.*') | Should-BeFalse
     }
 
     It 'check 2: Hyper-V enabled without lab fails' {
@@ -195,7 +203,7 @@ Describe 'Invoke-VerifyChecks' {
         $c = @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' })
         $c.Count | Should-Be 1
         $c[0].Ok | Should-BeFalse
-        $c[0].Reason | Should-Be 'the current user is not in Hyper-V Administrators; run pwsh -File script\setup.ps1 -Stage features -Profiles lab, then sign out and in.'
+        $c[0].Reason | Should-Be 'the current user is not in Hyper-V Administrators; run pwsh -File script\setup.ps1 -Stage features -Profiles core,lab, then sign out and in.'
     }
 
     It 'Hyper-V Administrators: membership without lab fails like the Hyper-V-without-lab rule' {

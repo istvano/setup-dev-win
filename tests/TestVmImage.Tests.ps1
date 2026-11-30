@@ -188,6 +188,42 @@ Describe 'Get-TestVmBaseImage' {
         Get-ChildItem -LiteralPath $script:Cache | Should -BeNullOrEmpty
     }
 
+    It 'uses per-run names for the download and the partial, and leaves another run''s in-progress files alone' {
+        $null = New-Item -ItemType Directory -Path $script:Cache -Force
+        $base = Join-Path $script:Cache "base-$script:ImgHash.vhdx"
+        # What a concurrent run may be writing right now, under the names a fixed scheme would use.
+        $others = @((Join-Path $script:Cache $script:ImgName), "$base.partial", (Join-Path $script:Cache "$script:ImgName.0123456789abcdef0123456789abcdef"))
+        foreach ($other in $others) { Set-Content -LiteralPath $other -Value 'another run' }
+        $script:State.OutFiles = [System.Collections.Generic.List[string]]::new()
+        $script:State.Destinations = [System.Collections.Generic.List[string]]::new()
+        $state = $script:State
+        Mock -ModuleName TestVmImage Invoke-TestVmDownload { param($Uri, $OutFile) $state.OutFiles.Add($OutFile); [System.IO.File]::WriteAllBytes($OutFile, $state.Bytes) }.GetNewClosure()
+        Mock -ModuleName TestVmImage Convert-TestVmImage { param($Source, $Destination) $state.Destinations.Add($Destination); Set-Content -LiteralPath $Destination -Value 'vhdx' }.GetNewClosure()
+        Get-TestVmBaseImage -CacheDir $script:Cache | Should -Be $base
+        foreach ($other in $others) { Test-Path -LiteralPath $other | Should -BeTrue }
+        Split-Path -Leaf $script:State.OutFiles[0] | Should -Match ('^' + [regex]::Escape($script:ImgName) + '\.[0-9a-f]{32}\z')
+        Split-Path -Leaf $script:State.Destinations[0] | Should -Match ('^' + [regex]::Escape("base-$script:ImgHash.vhdx") + '\.[0-9a-f]{32}\.partial\z')
+        Test-Path -LiteralPath $script:State.OutFiles[0] | Should -BeFalse
+        Test-Path -LiteralPath $script:State.Destinations[0] | Should -BeFalse
+        # A second run gets names of its own.
+        Remove-Item -LiteralPath $base -Force
+        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
+        $script:State.OutFiles[1] | Should -Not -Be $script:State.OutFiles[0]
+        $script:State.Destinations[1] | Should -Not -Be $script:State.Destinations[0]
+    }
+
+    It 'keeps the base another run finished first and drops its own conversion' {
+        $base = Join-Path $script:Cache "base-$script:ImgHash.vhdx"
+        Mock -ModuleName TestVmImage Convert-TestVmImage {
+            param($Source, $Destination)
+            Set-Content -LiteralPath $Destination -Value 'ours'
+            Set-Content -LiteralPath $base -Value 'theirs'
+        }.GetNewClosure()
+        Get-TestVmBaseImage -CacheDir $script:Cache | Should -Be $base
+        (Get-Content -LiteralPath $base -Raw).Trim() | Should -BeExactly 'theirs'
+        @(Get-ChildItem -LiteralPath $script:Cache -Filter '*.partial').Count | Should -Be 0
+    }
+
     It 'does not require qemu-img when the base is already cached' {
         Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
         Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
