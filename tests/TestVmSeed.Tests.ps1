@@ -56,7 +56,7 @@ Describe 'New-TestVmUserData' {
         $text | Should -Match '--property=StandardError=file:/dev/ttyS0'
     }
     It 'never runs script/test-install directly from runcmd' {
-        $runcmd = ((Get-UserData) -split "`n" | Where-Object { $_ -match 'test-install' -and $_ -notmatch '^\s*#' })
+        $runcmd = ((Get-UserData) -split "`n" | Where-Object { $_ -match 'script/test-install' -and $_ -notmatch '^\s*#' })
         @($runcmd).Count | Should -BeGreaterThan 0
         foreach ($line in $runcmd) { $line | Should -Match 'systemd-run' }
     }
