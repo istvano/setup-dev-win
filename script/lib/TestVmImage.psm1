@@ -39,6 +39,8 @@ function Get-TestVmSha256Sums {
     .PARAMETER Uri
         https URL of the SHA256SUMS file.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '',
+        Justification = 'Named after the SHA256SUMS file it parses; the name is the interface the tests use.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param([Parameter(Mandatory)][string]$Uri)

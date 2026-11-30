@@ -60,8 +60,8 @@ Describe 'Get-TestVmBaseImage' {
         $script:State = $state
         Mock -ModuleName TestVmImage Get-QemuImgPath { 'C:\fake\qemu-img.exe' }
         Mock -ModuleName TestVmImage Get-TestVmText { $state.Sums }.GetNewClosure()
-        Mock -ModuleName TestVmImage Invoke-TestVmDownload { [System.IO.File]::WriteAllBytes($OutFile, $state.Bytes) }.GetNewClosure()
-        Mock -ModuleName TestVmImage Convert-TestVmImage { Set-Content -LiteralPath $Destination -Value 'vhdx' }
+        Mock -ModuleName TestVmImage Invoke-TestVmDownload { param($Uri, $OutFile) [System.IO.File]::WriteAllBytes($OutFile, $state.Bytes) }.GetNewClosure()
+        Mock -ModuleName TestVmImage Convert-TestVmImage { param($Source, $Destination) Set-Content -LiteralPath $Destination -Value 'vhdx' }
     }
 
     It 'downloads, verifies, converts once, names the base by hash and deletes the img' {
