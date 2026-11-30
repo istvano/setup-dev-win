@@ -44,7 +44,8 @@ Describe 'the declared policy file' {
             @($entries[$i].PSObject.Properties.Name) | Should-BeCollection @($key)
             if ($key -eq 'serverUrl') {
                 $entries[$i].serverUrl | Should-Be $script:ExpectedEntries[$i].serverUrl
-            } else {
+            }
+            else {
                 @($entries[$i].serverCommand) | Should-BeCollection $script:ExpectedEntries[$i].serverCommand
             }
         }
