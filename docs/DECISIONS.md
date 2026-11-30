@@ -840,7 +840,11 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
 - **Refusals (exit 2, naming the fix).** Hyper-V module or `vmms` absent; neither elevated nor
   in the token's Hyper-V Administrators (or the sign-out message above); `Default Switch`
   absent (found by Id `c08cb7b8-9b3c-408e-8e30-5e16a3aeb444`, not by name); `-VmRoot` not on an
-  existing drive; `qemu-img.exe` absent.
+  existing drive; `qemu-img.exe` absent; an invalid `-Ref` or `-Profiles`; a VM name already
+  taken in the same second. The pointers match the stage: `-Stage features` for Hyper-V and
+  the group, `-Stage apps` for `qemu-img`. `-Remove` runs the Hyper-V and membership checks
+  only, so it can exit 2; it deletes each kept VM, its directory and key pair, and keeps the
+  `.log` files.
 - **Network.** Hyper-V's `Default Switch` (NAT, not on the LAN). Its subnet can change at each
   host boot and clash with the substrate's; test-install handles that on the guest side.
 
