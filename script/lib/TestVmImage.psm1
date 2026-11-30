@@ -116,6 +116,7 @@ function Get-TestVmBaseImage {
     $expected = [string]$sums[$imageName]
 
     if (-not (Test-Path -LiteralPath $CacheDir)) { New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null }
+    $CacheDir = [System.IO.Path]::GetFullPath($CacheDir)
     $base = Join-Path $CacheDir "base-$expected.vhdx"
     if (Test-Path -LiteralPath $base) { return $base }
 
@@ -138,7 +139,7 @@ function Get-TestVmBaseImage {
         foreach ($leftover in $image, $partial) { Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue }
     }
 
-    foreach ($old in @(Get-ChildItem -LiteralPath $CacheDir -File -Filter 'base-*.vhdx' | Where-Object FullName -NE $base)) {
+    foreach ($old in @(Get-ChildItem -LiteralPath $CacheDir -File -Filter 'base-*.vhdx' | Where-Object Name -NE (Split-Path -Leaf $base))) {
         Remove-Item -LiteralPath $old.FullName -Force
     }
     $base

@@ -125,6 +125,40 @@ Describe 'Get-TestVmBaseImage' {
         Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
     }
 
+    It 'canonicalises a CacheDir with forward slashes and a .. segment; the base is returned and kept' {
+        $messy = ($script:Cache -replace '\\', '/') + '/sub/../'
+        $old = Join-Path (New-Item -ItemType Directory -Path $script:Cache -Force).FullName ('base-' + ('0' * 64) + '.vhdx')
+        Set-Content -LiteralPath $old -Value 'old'
+        $path = Get-TestVmBaseImage -CacheDir $messy
+        Test-Path -LiteralPath $path | Should -BeTrue
+        $path | Should -Be (Join-Path ([System.IO.Path]::GetFullPath($script:Cache)) "base-$script:ImgHash.vhdx")
+        Test-Path -LiteralPath $old | Should -BeFalse
+    }
+
+    It 'fails closed on a release with no known codename' {
+        Mock -ModuleName TestVmImage Get-DistroLock { @{ Name = 'Ubuntu-99.04'; Source = 'https://example.invalid/x' } }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*99.04*'
+        Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
+    }
+
+    It 'matches an uppercase hash in SHA256SUMS' {
+        $script:State.Sums = "$($script:ImgHash.ToUpperInvariant()) *$script:ImgName`n"
+        $path = Get-TestVmBaseImage -CacheDir $script:Cache
+        $path | Should -Be (Join-Path $script:Cache "base-$script:ImgHash.vhdx")
+    }
+
+    It 'leaves no img or partial when the download throws' {
+        Mock -ModuleName TestVmImage Invoke-TestVmDownload { param($Uri, $OutFile) Set-Content -LiteralPath $OutFile -Value 'half'; throw 'network down' }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*network down*'
+        Get-ChildItem -LiteralPath $script:Cache | Should -BeNullOrEmpty
+    }
+
+    It 'leaves no img or partial when the conversion throws' {
+        Mock -ModuleName TestVmImage Convert-TestVmImage { param($Source, $Destination) Set-Content -LiteralPath $Destination -Value 'half'; throw 'convert failed' }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*convert failed*'
+        Get-ChildItem -LiteralPath $script:Cache | Should -BeNullOrEmpty
+    }
+
     It 'does not require qemu-img when the base is already cached' {
         Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
         Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
@@ -136,11 +170,12 @@ Describe 'Convert-TestVmImage' {
     It 'runs qemu-img convert to a dynamic vhdx' -Skip:(-not $IsWindows) {
         $dir = New-Dir
         New-Item -ItemType Directory -Path $dir | Out-Null
+        $src = Join-Path $dir 'in put.img'
         $log = Join-Path $dir 'args.txt'
         $fake = Join-Path $dir 'qemu-img.cmd'
         Set-Content -LiteralPath $fake -Value "@echo %* > `"$log`"" -Encoding ascii
         Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }.GetNewClosure()
-        & (Get-Module TestVmImage) { Convert-TestVmImage -Source 'in.img' -Destination 'out.vhdx' }
-        (Get-Content -LiteralPath $log -Raw) | Should -Match 'convert -O vhdx -o subformat=dynamic in.img out.vhdx'
+        & (Get-Module TestVmImage) { Convert-TestVmImage -Source $args[0] -Destination 'out.vhdx' } $src
+        (Get-Content -LiteralPath $log -Raw) | Should -Match ([regex]::Escape("convert -O vhdx -o subformat=dynamic `"$src`" out.vhdx"))
     }
 }
