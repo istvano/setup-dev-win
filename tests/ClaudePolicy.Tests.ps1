@@ -11,11 +11,11 @@ BeforeAll {
         Read-ClaudePolicy -Path $script:Declared
     }
     $script:ExpectedCommands = @(
-        @('npx', '-y', '@upstash/context7-mcp@4.0.2'),
-        @('uvx', 'mcp-server-fetch@2026.8.18'),
-        @('uvx', 'mcp-server-git@2026.8.18'),
-        @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2026.7.4'),
-        @('npx', '-y', 'mcp-remote@0.1.38', 'https://mcp.atlassian.com/v1/sse'),
+        @('npx', '-y', '@upstash/context7-mcp@4.9.1'),
+        @('uvx', 'mcp-server-fetch@2026.11.27'),
+        @('uvx', 'mcp-server-git@2026.11.27'),
+        @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0'),
+        @('npx', '-y', 'mcp-remote@0.17.2', 'https://mcp.atlassian.com/v1/sse'),
         @('npx', '-y', 'slack-mcp-server@1.3.0')
     )
 }
@@ -252,7 +252,7 @@ Describe 'Get-ClaudePolicyState' {
 
     It 'differs when one pinned version differs' {
         $declared = [System.IO.File]::ReadAllText($script:Declared)
-        $text = $declared.Replace('context7-mcp@4.0.2', 'context7-mcp@4.0.3')
+        $text = $declared.Replace('context7-mcp@4.9.1', 'context7-mcp@4.9.2')
         $text | Should-NotBe $declared
         Write-Target -Text $text
         Get-ClaudePolicyState | Should-Be 'differs'
