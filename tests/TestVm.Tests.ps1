@@ -580,7 +580,7 @@ Describe 'TestVm' {
         It 'has a Run parameter set and a separate Remove set' {
             $command = Get-Command -Name $script:Script
             (@($command.ParameterSets.Name | Sort-Object) -join ',') | Should -BeExactly 'Remove,Run'
-            $command.DefaultParameterSet | Should -BeExactly 'Run'
+            @($command.ParameterSets | Where-Object IsDefault)[0].Name | Should -BeExactly 'Run'
             $remove = @($command.ParameterSets | Where-Object Name -EQ 'Remove')[0]
             $removeNames = @($remove.Parameters.Name)
             $removeNames | Should -Contain 'Remove'
