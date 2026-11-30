@@ -23,8 +23,13 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
 - [ ] Phase W5 apply (Windows defaults and a hardening apply script): deferred by operator
       decision of 2026-11-26; the report only lists recommendations. ADR-026 says what
       an apply phase would need. Start only when the operator asks.
-- [ ] Phase W6: Hyper-V test harness and lab VM (Pro). Done when the full bootstrap
-      passes in the VM.
+- [ ] Phase W6: Hyper-V test machine (Pro), redefined by ADR-031: `script\test-vm.ps1` runs
+      setup-dev-linux-wsl's `script/test-install` (PR #20) in a throwaway Ubuntu 26.04 VM. Code
+      and tests are done; open until the "test-vm acceptance" in `docs/OPERATIONS.md` passes on
+      the machine (including non-elevated COM pipe access, IMAPI2 in pwsh, timings).
+- [ ] Windows 11 guest for `test-vm` (tests setup-dev-win itself, WSL nested); out of scope
+      for W6 (ADR-031). Start only when the operator asks.
+- [ ] Lab VM (spec 6.12, isolated VM for hostile work); dropped from W6 (ADR-031), still wanted.
 - [ ] Phase W7 (both repositories): the LM Studio bridge, backup and runbooks. Done when
       `docs/OPERATIONS.md` is complete.
 - [ ] Pin rule accepts ranges and other dist-tags (pkg@^1, pkg@rc), as on the Mac; require

@@ -94,6 +94,10 @@ never assumed. The edition is read from the `EditionID` registry value under
 Pro): `Get-WindowsEdition` is a DISM cmdlet that needs elevation, and admin-only
 cmdlets stay inside `script/elevated/`.
 
+Amended by ADR-031: `lab` now also means the user is a member of the local Hyper-V
+Administrators group (so `script/test-vm.ps1` needs no elevation per run) and the
+QEMU package that supplies `qemu-img`. The feature is still Pro only.
+
 ## ADR-009: Elevated launch quotes every argument and elevates the running pwsh
 
 Status: accepted; amended by ADR-016 (the MSIX package is elevated through its app
@@ -118,7 +122,8 @@ raise a UAC prompt per read and put an admin cmdlet outside `script/elevated/`. 
 read without elevation from `Win32_OptionalFeature` (`InstallState` 1 Enabled,
 2 Disabled, 3 Absent; to be confirmed for a pending state in the Milestone 1
 acceptance run). The missing features are enabled by one elevated run of
-`script/elevated/Enable-Features.ps1`, which only enables: there is no `-CheckOnly`
+`script/elevated/Enable-Features.ps1`, which only enables (features, ADR-018's WSL install
+and, with `lab`, the Hyper-V Administrators membership, ADR-031): there is no `-CheckOnly`
 mode and no re-read after enabling. Its exit code is the result (0 done, 3010 restart
 needed, 1 failed, 2 refused name); a failure after an earlier feature asked for a
 restart still exits 1 and says that the restart is owed. Its `[warn]`/`[fail]` lines
@@ -766,3 +771,85 @@ Decisions:
 
 Rejected: downloading the Mac's file at setup; one generator for all three repositories (couples
 them for a six-line list). Not done: Claude Code itself is not installed here, only its policy.
+
+## ADR-031: Hyper-V test machine for setup-dev-linux-wsl
+
+Status: accepted, 2026-11-30; operator decisions. Design:
+`docs/superpowers/specs/2026-11-30-test-vm-design.md` (also committed in setup-dev-linux-wsl).
+Amends spec sections 6.11, 6.12 and 7.10 and the W6 row. The Linux counterpart is
+setup-dev-linux-wsl PR #20 (`script/test-install`, its ADR-021).
+
+Decision: `pwsh -File script\test-vm.ps1` creates a throwaway Ubuntu 26.04 Generation 2 Hyper-V
+VM from the vendor image, runs setup-dev-linux-wsl's `script/test-install` in it with no human
+action, and prints PASS or FAIL with the log path. It never elevates and never prompts.
+
+- **Scope.** One guest, `--target linux`. The Windows 11 guest and the lab VM (spec 6.12) are
+  out of scope and are open items in `TASKS.md`; nothing here is an isolation boundary.
+  W6's "done" is: the setup-dev-linux-wsl bootstrap passes in a VM started by `test-vm.ps1`.
+- **No elevation per run (changes ADR-008).** With `lab`, `Enable-Features.ps1` takes
+  `-AddHyperVAdminSid` (the SID string only) and adds the current user to the local Hyper-V
+  Administrators group, `S-1-5-32-578`, matched by SID, never by name. The features stage
+  launches the elevated script also when the user is not yet a member. A sign-out and in is
+  needed once. `test-vm.ps1` checks the process TOKEN (`WindowsIdentity.GetCurrent().Groups`
+  contains the SID) or elevation, not group membership: a member whose session predates the
+  change is refused with "sign out and back in so the Hyper-V Administrators membership takes
+  effect". verify gains `Hyper-V Administrators`: with `lab` you are in it, without `lab` you
+  are not. The group is Hyper-V administration without a UAC prompt, i.e. a standing grant of
+  Hyper-V control to the daily account; that is the trade for no prompt per run.
+- **The image.** Ubuntu's generic `resolute-server-cloudimg-amd64.img`
+  (`https://cloud-images.ubuntu.com/releases/<release>/release/`; the release name comes from
+  `wsl/ubuntu.lock.psd1`), converted to a cached base `base-<sha256>.vhdx` with `qemu-img
+  convert -O vhdx`; each run uses a differencing disk on it, grown to 64 GB. Newest stable, not
+  pinned (the latest-stable rule). Ubuntu's Azure VHDs were rejected on vendor documentation:
+  they ship `/etc/cloud/cloud.cfg.d/90_dpkg.cfg` with `datasource_list: [ Azure ]`, which makes
+  cloud-init ignore a NoCloud seed, and Canonical says they boot on Hyper-V but are not fully
+  functional there; fixing it means editing the image's ext4 offline, which Windows cannot do
+  without elevation (Microsoft, "Prepare Ubuntu Azure Marketplace Image for Azure Local VM
+  Deployment"; benmaddison/hyperv-cloud-image). No probe was run.
+- **`qemu-img`** comes from `SoftwareFreedomConservancy.QEMU`, added to `lab` (a host tool used
+  only by `test-vm.ps1`). `Get-QemuImgPath` looks on PATH, then `%ProgramFiles%\qemu\qemu-img.exe`
+  (PATH may not refresh in the session after the install).
+- **Trust.** HTTPS to Canonical plus `SHA256SUMS` from the same directory, compared before
+  conversion; a mismatch deletes the download and the run fails (exit 1). The GPG signature of
+  `SHA256SUMS` is NOT checked (no gpg on a stock Windows host): whoever controls that HTTPS
+  endpoint controls the image. The image is a test guest that holds a per-run key and nothing of
+  the operator's; the guest gets no credential from the host.
+- **First boot.** A NoCloud seed ISO (volume label `cidata`, `user-data` and `meta-data`) built
+  with the inbox IMAPI2 COM API, no admin. User `tester`, `tester ALL=(ALL:ALL) NOPASSWD:ALL`,
+  a per-run SSH key, no password login, the marker `/etc/setup-dev-test-machine` (the run id).
+  The clone (as `tester` through `runuser`, `git checkout <ref> --`) goes to
+  `/home/tester/workspace/setup-dev-linux-wsl`. `test-install` is launched with
+  `systemd-run --no-block` as a transient unit, outside cloud-init's final stage: run from
+  `runcmd`, its `cloud-init status --wait` would wait for the stage that is running it. Its
+  output goes to `/dev/ttyS0` and is also tee'd to `/home/tester/test-install.log` in the guest.
+  The seed ISO is ejected and deleted after the guest's `ip=` line (first boot is over).
+- **Results over the serial console** (COM1 mapped to `\\.\pipe\<vm-name>-com1`), read into
+  `<VmRoot>\logs\<vm-name>.log`. Lines: `setup-dev-test-install: ip=<address>` (empty when none
+  was seen in 60 s), `ref=<sha>` (the tested commit), then `PASS` or `FAIL (<step>)`. The host
+  adds `FAIL (clone)` and `FAIL (launch)` from the guest, and `FAIL (powered off)`, `FAIL
+  (timed out)`, `FAIL (error)` and `FAIL (interrupted)` itself. The guest IP is printed to the
+  console rather than read through Hyper-V's KVP service, which the generic image does not run.
+- **Outcomes.** PASS: VM and files deleted, exit 0 (unless `-Keep`). Anything else: VM turned
+  off and kept, exit 1, the log ends with `ssh -i "<key>" tester@<ip>`. The private key lives
+  in `<VmRoot>\logs\` with an ACL for the current user only. `-Remove` deletes every kept
+  VM. Names match `^setup-dev-test-\d{8}-\d{6}$`; nothing else is ever read, stopped or
+  removed, and a same-second name that already exists is refused before anything changes.
+- **Kept VMs' base images.** The sweep of old cached bases skips the parent of every kept VM's
+  differencing disk (`-KeepParents`), so a new image never orphans a kept VM; a sweep failure
+  warns and is never fatal.
+- **Refusals (exit 2, naming the fix).** Hyper-V module or `vmms` absent; neither elevated nor
+  in the token's Hyper-V Administrators (or the sign-out message above); `Default Switch`
+  absent (found by Id `c08cb7b8-9b3c-408e-8e30-5e16a3aeb444`, not by name); `-VmRoot` not on an
+  existing drive; `qemu-img.exe` absent.
+- **Network.** Hyper-V's `Default Switch` (NAT, not on the LAN). Its subnet can change at each
+  host boot and clash with the substrate's; test-install handles that on the guest side.
+
+Not proven off the machine: whether a non-elevated Hyper-V Administrators member can open the
+COM1 pipe (if access is denied, the run is kept with a message naming the cause and the log
+falls back to the guest's own `~/test-install.log` over SSH), and whether IMAPI2 instantiates
+in packaged pwsh (ADR-017 saw DISM's COM class fail there; the fallback is Windows PowerShell
+5.1 for the ISO step). CI runs the logic with Hyper-V, web requests and native tools mocked;
+GitHub's Windows runners offer no Hyper-V.
+
+Rejected: Azure VHD image; everything in this repository's cloud-init (the Linux acceptance
+logic belongs in setup-dev-linux-wsl); driving Hyper-V from the Linux repository.

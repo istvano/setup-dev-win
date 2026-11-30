@@ -614,6 +614,69 @@ Not yet run on hardware. Mark each `[x]` with the date when observed.
       in `script/lib/PostureChecks.psm1`.
 - [ ] Nothing changed: no new registry value or firewall rule after either run.
 
+## Test machine (test-vm)
+
+`script\test-vm.ps1` creates a throwaway Ubuntu 26.04 Hyper-V VM, runs setup-dev-linux-wsl's
+`script/test-install` in it (its ADR-021) and prints PASS or FAIL. Design and rationale:
+ADR-031. Pro only (`lab`); it never elevates and never prompts.
+
+One-time prerequisites:
+
+1. Select `lab`: `pwsh -File script\setup.ps1 -Profiles <your profiles>,lab`. This enables
+   Hyper-V (restart if asked), installs `SoftwareFreedomConservancy.QEMU` (for `qemu-img`) and
+   adds you to Hyper-V Administrators (`S-1-5-32-578`) in the same UAC prompt.
+2. Sign out and back in once. Until you do, the run refuses: "You are in Hyper-V
+   Administrators, but this session started before you were added: sign out and back in so the
+   Hyper-V Administrators membership takes effect."
+3. The default `-VmRoot` is `D:\Hyper-V\setup-dev-test`; the drive must exist.
+
+Running:
+
+```powershell
+pwsh -File script\test-vm.ps1 [-Ref main] [-Profiles CSV] [-VmRoot D:\Hyper-V\setup-dev-test]
+                              [-Timeout 60] [-Keep]
+pwsh -File script\test-vm.ps1 -Remove
+```
+
+`-Ref` is a branch, tag or commit of setup-dev-linux-wsl that is PUSHED (the guest clones from
+GitHub). `-Profiles` are that repository's profiles. `-Timeout` is minutes. `-Keep` keeps the VM
+after a PASS. Exit 0 PASS (or `-Remove` done), 1 FAIL, timeout or error, 2 refused (the message
+names the fix: Hyper-V missing, not in Hyper-V Administrators, `Default Switch` absent,
+`-VmRoot` drive absent, `qemu-img.exe` missing). The first run downloads the image (checked
+against `SHA256SUMS`) into `<VmRoot>\cache`; later runs reuse it.
+
+Reading `<VmRoot>\logs\`: `<vm-name>.log` is the guest's serial console. Look for
+`setup-dev-test-install: ip=<address>`, `ref=<sha>` (the commit tested) and the last marker:
+`PASS`, `FAIL (<step>)` (a test-install step, or `clone` or `launch` from the guest), `FAIL
+(powered off)`, `FAIL (timed out)`, `FAIL (error)` or `FAIL (interrupted)`. The host's own lines
+start `setup-dev-test-vm:`. The guest also keeps `/home/tester/test-install.log`.
+
+A failed run leaves the VM turned off and kept. Its log ends with the SSH command, for example
+`ssh -i "<VmRoot>\logs\setup-dev-test-<yyyyMMdd-HHmmss>" tester@<ip>`; `Start-VM -Name
+<vm-name>` first, since it is off. When the IP was not seen, read it in Hyper-V Manager. Kept
+VMs' cached base images are never swept. `pwsh -File script\test-vm.ps1 -Remove` deletes every
+kept `setup-dev-test-*` VM and its files; nothing else in Hyper-V is touched.
+
+### test-vm acceptance
+
+On the machine, in order (design, "Acceptance"):
+
+1. `lab` selected; after one sign-out, `pwsh -File script\test-vm.ps1` runs
+   non-elevated, with no window or prompt appearing, and ends `PASS`; the VM is gone.
+2. `-Ref` on a pushed branch that breaks bootstrap ends `FAIL (bootstrap)`; the VM is kept
+   and reachable with the printed SSH command; `-Remove` deletes it.
+3. A second run re-uses the cached image (no download) and still starts clean.
+4. `script/test-install` run on a normal machine (no marker) refuses without changing
+   anything.
+5. The log of a PASS shows the smoke step's cluster `Ready` and the HTTP fetch, and, on a
+   boot where the Default Switch landed in 172.30.x.x, the subnet override note.
+
+Still unproven (CI mocks Hyper-V): a non-elevated Hyper-V Administrators member opening the COM1
+named pipe (else the run refuses naming the cause and the guest log is read over SSH); IMAPI2
+instantiating in packaged pwsh (else the ISO step runs under Windows PowerShell 5.1); the Hyper-V
+Administrators group existing before the restart; real timings (download, convert, boot, the
+60 s IP wait); a Ctrl+C exit code; the log tail lost on a hard turn-off (the serial log has it).
+
 ## Running the gate
 
 ```powershell
