@@ -99,4 +99,85 @@ function Test-RebootPending {
     return [bool](Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
 }
 
-Export-ModuleMember -Function Get-RequiredFeatures, Get-FeatureState, Get-WslVersion, Test-RebootPending
+function Get-CurrentUserSid {
+    <#
+    .SYNOPSIS
+        The current user's SID string.
+    .DESCRIPTION
+        Internal and mockable. Read from the process identity; needs no elevation.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
+function Get-CurrentTokenGroupSid {
+    <#
+    .SYNOPSIS
+        The group SID strings in this process's token.
+    .DESCRIPTION
+        Internal and mockable. Needs no elevation. Group membership can change before
+        the token does: a member added since sign-in is not in it yet.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+    return @([System.Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object { $_.Value })
+}
+
+function Test-HyperVAdminMember {
+    <#
+    .SYNOPSIS
+        True when the current user is a member of Hyper-V Administrators (S-1-5-32-578).
+    .DESCRIPTION
+        Matched by SID, never by the localised group name. True at once when the
+        token already holds the group. Otherwise reads the group's membership, which
+        a standard user may do, so it turns true as soon as the elevated script has
+        added the user, before the sign-out that puts the group into the user's
+        token. Get-LocalGroupMember fails on a group with an orphaned or Entra ID
+        member, hence the token first. An unreadable group (for example before
+        Hyper-V is enabled) is false.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    try {
+        if (@(Get-CurrentTokenGroupSid) -contains 'S-1-5-32-578') { return $true }
+    }
+    catch {
+        Write-Verbose "The token's groups could not be read: $($_.Exception.Message)"
+    }
+    $sid = Get-CurrentUserSid
+    try {
+        $members = @(Get-LocalGroupMember -SID 'S-1-5-32-578')
+    }
+    catch {
+        return $false
+    }
+    return [bool]($members | Where-Object { $_.SID.Value -eq $sid })
+}
+
+function Get-LabProfileText {
+    <#
+    .SYNOPSIS
+        The -Profiles value to suggest for a lab step: the given profiles with lab added once.
+    .DESCRIPTION
+        Shared by test-vm's refusals and verify's hints, so a suggested command keeps
+        every recorded profile: setup.ps1 records what -Profiles names, and
+        -Profiles lab alone would drop the rest. An empty list gives the placeholder
+        '<your profiles>,lab'.
+    .PARAMETER Profiles
+        Comma-separated profiles (the recorded or selected ones); may be empty.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()][string]$Profiles = '')
+    $list = @($Profiles -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($list.Count -eq 0) { return '<your profiles>,lab' }
+    if ($list -notcontains 'lab') { $list += 'lab' }
+    return ($list -join ',')
+}
+
+Export-ModuleMember -Function Get-RequiredFeatures, Get-FeatureState, Get-WslVersion, Test-RebootPending, Get-CurrentUserSid,
+Get-CurrentTokenGroupSid, Test-HyperVAdminMember, Get-LabProfileText

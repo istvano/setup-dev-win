@@ -73,7 +73,9 @@ function Invoke-VerifyChecks {
     $profiles = @($Context.Profiles)
     $root = [string]$Context.DistroRoot
     $linuxUser = if ($Context.ContainsKey('LinuxUser')) { [string]$Context.LinuxUser } else { '' }
-    $featuresHint = if ($profiles -contains 'lab') { 'pwsh -File script\setup.ps1 -Stage features -Profiles lab' } else { 'pwsh -File script\setup.ps1 -Stage features' }
+    # With lab, the hint names every profile: setup.ps1 records what -Profiles names, so
+    # -Profiles lab alone would drop the rest.
+    $featuresHint = if ($profiles -contains 'lab') { "pwsh -File script\setup.ps1 -Stage features -Profiles $(Get-LabProfileText -Profiles ($profiles -join ','))" } else { 'pwsh -File script\setup.ps1 -Stage features' }
     $results = [System.Collections.Generic.List[pscustomobject]]::new()
 
     # 1. Build and edition.
@@ -99,6 +101,18 @@ function Invoke-VerifyChecks {
                 }
                 $problems -join ' '
             }))
+
+    # 2b. Hyper-V Administrators: the lab profile needs the user in it; without lab a
+    # membership is as unexpected as Hyper-V itself. Neither lab nor member: no check.
+    $hyperVAdmin = Test-HyperVAdminMember
+    if ($profiles -contains 'lab' -or $hyperVAdmin) {
+        $results.Add((Invoke-VerifyCheck -Name 'Hyper-V Administrators' -Check {
+                    if ($profiles -contains 'lab') {
+                        if (-not $hyperVAdmin) { "the current user is not in Hyper-V Administrators; run $featuresHint, then sign out and in." }
+                    }
+                    else { 'the current user is in Hyper-V Administrators but the lab profile is not selected; remove the membership or select lab.' }
+                }))
+    }
 
     # 3. WSL version.
     $results.Add((Invoke-VerifyCheck -Name 'WSL version' -Check {

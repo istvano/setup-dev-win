@@ -26,6 +26,8 @@ Describe 'Invoke-VerifyChecks' {
         $script:Features = @{ VirtualMachinePlatform = 'Enabled'; 'Microsoft-Hyper-V-All' = 'Disabled' }
         Mock -ModuleName Verify Get-FeatureState { $script:Features[$Name] }
         Mock -ModuleName Verify Get-WslVersion { [version]$script:Pins.MinWslVersion }
+        $script:HyperVAdmin = $false
+        Mock -ModuleName Verify Test-HyperVAdminMember { $script:HyperVAdmin }
         $script:Chezmoi = @{ Ok = $true; Output = @() }
         Mock -ModuleName Verify Invoke-ChezmoiVerify { $script:Chezmoi }
         $script:TermLocalState = $true
@@ -151,7 +153,15 @@ Describe 'Invoke-VerifyChecks' {
         $script:Lines.Clear()
         $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
         $null = Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'lab'))
-        (Test-Line 'FAIL *run pwsh -File script\setup.ps1 -Stage features -Profiles lab.*') | Should-BeTrue
+        (Test-Line 'FAIL *run pwsh -File script\setup.ps1 -Stage features -Profiles core,lab.*') | Should-BeTrue
+    }
+
+    It 'check 2: with lab the hint keeps every recorded profile, never -Profiles lab alone' {
+        $script:Features.VirtualMachinePlatform = 'Disabled'
+        $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
+        $null = Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'dev', 'security', 'lab'))
+        (Test-Line 'FAIL *-Stage features -Profiles core,dev,security,lab.*') | Should-BeTrue
+        (Test-Line '*-Profiles lab.*') | Should-BeFalse
     }
 
     It 'check 2: Hyper-V enabled without lab fails' {
@@ -174,6 +184,41 @@ Describe 'Invoke-VerifyChecks' {
         $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
         $r = @(Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'lab')))
         ($r | Where-Object Name -Like '*features*').Ok | Should-BeTrue
+    }
+
+    It 'Hyper-V Administrators: with lab, a member passes and the check is counted' {
+        $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
+        $script:HyperVAdmin = $true
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'lab')))
+        $c = @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeTrue
+        $r.Count | Should-Be 11
+    }
+
+    It 'Hyper-V Administrators: with lab, a non-member fails naming -Stage features' {
+        $script:Features['Microsoft-Hyper-V-All'] = 'Enabled'
+        $script:HyperVAdmin = $false
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx -Profiles @('core', 'lab')))
+        $c = @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'the current user is not in Hyper-V Administrators; run pwsh -File script\setup.ps1 -Stage features -Profiles core,lab, then sign out and in.'
+    }
+
+    It 'Hyper-V Administrators: membership without lab fails like the Hyper-V-without-lab rule' {
+        $script:HyperVAdmin = $true
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'the current user is in Hyper-V Administrators but the lab profile is not selected; remove the membership or select lab.'
+    }
+
+    It 'Hyper-V Administrators: no lab and no membership adds no check' {
+        $script:HyperVAdmin = $false
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' }).Count | Should-Be 0
     }
 
     It 'check 3: fails when WSL is missing or too old' {

@@ -48,7 +48,7 @@ prompts on a first run, each from the source named:
 |---|---|
 | Git installer | README step 2 (`winget install Git.Git`), before this repository runs |
 | PowerShell 7 | stage-0 installs the latest stable package, which is MSIX: a per-user install that normally raises no prompt (ADR-016) |
-| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018) |
+| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018); with `lab` it also adds you to Hyper-V Administrators (`-AddHyperVAdminSid`, one user account's SID only: `S-1-5-21-...` or Entra ID `S-1-12-1-...`) and asks you to sign out and in |
 | Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` is absent or differs from `mcp\managed-settings.json` (ADR-030) |
 | App installers that need admin | winget, per package (the apps stage never elevates); a declined prompt fails only that app; the run continues (ADR-022) |
 
@@ -112,7 +112,7 @@ Things to expect:
 | backup | no | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |
-| lab | no | none (Hyper-V, Pro only) |
+| lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
 
 To opt in to everything:
 
@@ -164,7 +164,7 @@ otherwise. Without a flag it uses the choice `setup.ps1` kept in `state.json`, e
 default; it never writes. Every failure is shown, not just the first.
 
 1. Windows build is at least `MinOsBuild`; the edition is reported.
-2. Required features are `Enabled`; Hyper-V is `Disabled` or `Absent` unless `lab`.
+2. Required features are `Enabled`; Hyper-V is `Disabled` or `Absent` unless `lab`. With `lab` you are in Hyper-V Administrators; without it you are not.
 3. WSL version is at least `MinWslVersion`.
 4. `chezmoi verify` reports no drift for the chezmoi-managed files (`.wslconfig`, the
    PowerShell profile).
@@ -613,6 +613,101 @@ Not yet run on hardware. Mark each `[x]` with the date when observed.
       Manager or `Get-Process`; if it is not `LM Studio`, correct `$script:ListenerProcesses`
       in `script/lib/PostureChecks.psm1`.
 - [ ] Nothing changed: no new registry value or firewall rule after either run.
+
+## Test machine (test-vm)
+
+`script\test-vm.ps1` creates a throwaway Ubuntu 26.04 Hyper-V VM, runs setup-dev-linux-wsl's
+`script/test-install` in it (its ADR-021) and prints PASS or FAIL. Design and rationale:
+ADR-031. Pro only (`lab`); it never elevates and never prompts.
+
+One-time prerequisites:
+
+1. Select `lab`: run `pwsh -File script\setup.ps1 -Profiles <your recorded profiles>,lab` (both
+   stages), or `-Stage features` and then `-Stage apps` with the same profiles. The features
+   stage enables Hyper-V and adds you to Hyper-V Administrators (`S-1-5-32-578`) in its one
+   UAC prompt (`Enable-Features.ps1`); the apps stage installs `SoftwareFreedomConservancy.QEMU`
+   (for `qemu-img`) through winget. Restart Windows if asked. If the features stage reports it
+   could not add you to Hyper-V Administrators (the group may not exist until Hyper-V is
+   enabled and Windows has restarted), restart Windows and run the features stage again.
+2. Sign out and back in once. Until you do, the run refuses: "You are in Hyper-V
+   Administrators, but this session started before you were added: sign out and back in so the
+   Hyper-V Administrators membership takes effect."
+3. The default `-VmRoot` is `D:\Hyper-V\setup-dev-test`; the drive must exist.
+4. The OpenSSH Client (`ssh-keygen.exe`, inbox in Windows 11) must be present. If it was
+   removed, add it back from an elevated terminal with
+   `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0`, or in Settings > System >
+   Optional features > Add a feature > OpenSSH Client.
+
+Size, for disk and RAM planning: each VM is Generation 2, 4 vCPU, 8 GB static memory, and a
+64 GB (maximum) differencing disk on the cached base image, which is kept in `<VmRoot>\cache`.
+
+Running:
+
+```powershell
+pwsh -File script\test-vm.ps1 [-Ref main] [-Profiles CSV] [-VmRoot D:\Hyper-V\setup-dev-test]
+                              [-Timeout 60] [-Keep]
+pwsh -File script\test-vm.ps1 -Remove
+```
+
+`-Ref` is a branch, tag or commit of setup-dev-linux-wsl that is PUSHED (the guest clones from
+GitHub). `-Profiles` are that repository's profiles. `-Timeout` is minutes. `-Keep` keeps the VM
+after a PASS. Exit 0 PASS (or `-Remove` done), 1 FAIL, timeout or error (or a `-Remove` that
+could not remove a VM), 2 refused (the message names the fix: Hyper-V missing and not in
+Hyper-V Administrators, pointing at `-Stage features`; `Default Switch` absent; `-VmRoot` drive
+absent; `qemu-img.exe` missing, pointing at `-Stage apps`; `ssh-keygen.exe` missing, naming the
+OpenSSH Client capability; an invalid `-Ref` or `-Profiles`; a VM name already taken in the same
+second). `-Remove` runs the Hyper-V and membership checks
+too, so it can also exit 2. The first run downloads the image (checked
+against `SHA256SUMS`) into `<VmRoot>\cache`; later runs reuse it.
+
+Reading `<VmRoot>\logs\`: `<vm-name>.log` is the guest's serial console. Look for
+`setup-dev-test-install: ip=<address>`, `ref=<sha>` (the commit tested) and the last marker:
+`PASS`, `FAIL (<step>)` (a test-install step, or `clone` or `launch` from the guest), `FAIL
+(powered off)`, `FAIL (timed out)`, `FAIL (serial access denied)`, `FAIL (error)` or `FAIL
+(interrupted)`. The host's own lines
+start `setup-dev-test-vm:`. The guest also keeps `/home/tester/test-install.log`.
+
+A FAIL or timeout leaves the VM turned off and kept. Its log ends with the SSH command, for
+example `ssh -i "<VmRoot>\logs\setup-dev-test-<yyyyMMdd-HHmmss>" tester@<ip>`; run
+`Start-VM -Name <vm-name>` first, since it is off. `-Keep` after a PASS is different: the VM is
+left running and the logged ssh command works directly. The line before it gives the VM's MAC:
+the Default Switch's subnet can change at each host boot, so after a restart find the current
+IP with `Get-NetNeighbor -LinkLayerAddress <mac>` (on `vEthernet (Default Switch)`), or use the
+guest's name, `ssh -i "<key>" tester@<vm-name>.mshome.net`. When the IP was not seen, the log
+ends with that `.mshome.net` command. (Hyper-V Manager shows no IP: the generic image runs no
+KVP daemon.) Kept VMs' cached base images are never swept.
+
+`FAIL (serial access denied)` (exit 1) means this account could not open the VM's COM1 pipe, so
+the result cannot be read from it. The VM is left RUNNING with its seed attached, so first boot
+finishes and creates `tester`. Give it a few minutes, reach it as above and run
+`cat ~/test-install.log`, the guest's own copy of the run; or re-run from an elevated terminal.
+`-Remove` deletes the VM and its seed.
+`pwsh -File script\test-vm.ps1 -Remove` deletes each kept `setup-dev-test-*` VM, its directory
+and its key pair; the `.log` files in `<VmRoot>\logs` are kept (delete them by hand when you no
+longer want them). Nothing else in Hyper-V is touched.
+
+### test-vm acceptance
+
+On the machine, in order (design, "Acceptance"):
+
+1. `lab` selected; after one sign-out, `pwsh -File script\test-vm.ps1` runs
+   non-elevated, with no window or prompt appearing, and ends `PASS`; the VM is gone.
+2. `-Ref` on a pushed branch that breaks bootstrap ends `FAIL (bootstrap)`; the VM is kept
+   and reachable with the printed SSH command; `-Remove` deletes it.
+3. A second run re-uses the cached image (no download) and still starts clean.
+4. `script/test-install` run on a normal machine (no marker) refuses without changing
+   anything.
+5. The log of a PASS shows the smoke step's cluster `Ready` and the HTTP fetch, and, on a
+   boot where the Default Switch landed in 172.30.x.x, the subnet override note.
+
+Still unproven (CI mocks Hyper-V): a non-elevated Hyper-V Administrators member opening the COM1
+named pipe (else the run ends `FAIL (serial access denied)`, exit 1, with the VM left running
+and the guest log read over SSH); IMAPI2
+instantiating in packaged pwsh (else the ISO step runs under Windows PowerShell 5.1); the Hyper-V
+Administrators group existing before the restart; real timings (download, convert, boot, the
+60 s IP wait); the guest IP after `Start-VM` of a kept VM may differ from the logged one
+(`Get-NetNeighbor -LinkLayerAddress <mac>` or `<vm-name>.mshome.net` should find it); the
+serial console at 115200 baud keeping up with the install's output; a Ctrl+C exit code; the log tail lost on a hard turn-off (the serial log has it).
 
 ## Running the gate
 

@@ -16,6 +16,8 @@ read-only security and privacy report with recommendations; nothing is applied (
 `pwsh -File script\browser-profile.ps1 ensure-defaults` creates isolated `personal` and `work`
 browser data roots for Chrome and Firefox (ADR-027). The dotfiles stage also installs the Claude Code managed
 policy (the Mac's pinned MCP catalogue, inherited by WSL; one UAC prompt when it differs, ADR-030).
+With `lab` (Pro), `pwsh -File script\test-vm.ps1` proves a first install of setup-dev-linux-wsl in a
+throwaway Hyper-V Ubuntu VM with no interaction (ADR-031; see `docs/OPERATIONS.md`).
 
 ## Profiles
 
@@ -31,7 +33,7 @@ Default: `core,dev,security,productivity`.
 | backup | no | restic, rclone |
 | productivity-extra | no | Chrome, Firefox, Slack, Claude, ChatGPT (Microsoft Store), OBS Studio, mpv.net, Tailscale, OpenVPN |
 | local-llm | no | LM Studio |
-| lab | no | none (Hyper-V, Pro only) |
+| lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
 
 A machine that already remembered `profiles` keeps it; pass `-Profiles` to change it.
 

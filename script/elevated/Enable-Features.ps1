@@ -8,7 +8,10 @@
     caller's module state and imports nothing. -Name is checked against an exact
     allowlist before anything else happens. Features are enabled first; with
     -InstallWsl the WSL package is then installed and updated by wsl.exe, which
-    no longer elevates itself (ADR-018). Exit 0 = done, 3010 = restart needed,
+    no longer elevates itself (ADR-018). With -AddHyperVAdminSid the given SID is
+    added to the Hyper-V Administrators group (S-1-5-32-578), so the lab profile's
+    test machine can be driven without elevation; the argument must be one user
+    account's SID (S-1-5-21-... or Entra ID S-1-12-1-...). Exit 0 = done, 3010 = restart needed,
     1 = a step failed, 2 = refused input. It changes only; it never reads state.
     Its window closes when it exits, so every [warn] and [fail] line is also
     appended, timestamped, to %LOCALAPPDATA%\setup-dev-win\elevated.log, which
@@ -20,17 +23,32 @@
     with -InstallWsl.
 .PARAMETER InstallWsl
     Also run `wsl.exe --install --no-distribution` then `wsl.exe --update`.
+.PARAMETER AddHyperVAdminSid
+    A user account's SID to add to the group with SID S-1-5-32-578: a local or
+    domain account (S-1-5-21-<a>-<b>-<c>-<rid>) or an Entra ID account
+    (S-1-12-1-<a>-<b>-<c>-<d>). Anything else, including well-known group SIDs
+    such as Everyone (S-1-1-0), Authenticated Users (S-1-5-11) or Users
+    (S-1-5-32-545), is refused with exit 2. May be given without -Name.
 #>
 [CmdletBinding()]
 param(
     [string[]]$Name = @(),
-    [switch]$InstallWsl
+    [switch]$InstallWsl,
+    [string]$AddHyperVAdminSid
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 $script:AllowedFeatures = @('VirtualMachinePlatform', 'Microsoft-Hyper-V-All')
+# One user account's SID only, matched case-sensitively with ASCII digits ([0-9], not \d,
+# which matches any Unicode digit) and \z (not $, which also matches before a final
+# newline): a local or domain account, or an Entra ID account. A group SID would hand
+# Hyper-V (and with it the host) to everyone in that group.
+$script:AllowedSidPatterns = @(
+    '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z'
+    '^S-1-12-1-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z'
+)
 $script:ElevatedLogPath = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA (Join-Path 'setup-dev-win' 'elevated.log') } else { $null }
 
 function Write-ElevatedLine {
@@ -53,6 +71,20 @@ function Write-ElevatedLine {
     }
     catch {
         Write-Host "[warn] Could not write $($script:ElevatedLogPath): $($_.Exception.Message)"
+    }
+}
+
+function Add-HyperVAdminMember {
+    # The one place the Hyper-V Administrators group changes. The group is named by
+    # its well-known SID, never by a localised name. Already a member is success.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Sid)
+    try {
+        Add-LocalGroupMember -SID 'S-1-5-32-578' -Member ([System.Security.Principal.SecurityIdentifier]::new($Sid))
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -like 'MemberExists*') { return }
+        throw
     }
 }
 
@@ -114,10 +146,18 @@ function Invoke-FeatureRequest {
     [OutputType([int])]
     param(
         [string[]]$Name = @(),
-        [switch]$InstallWsl
+        [switch]$InstallWsl,
+        [string]$AddHyperVAdminSid
     )
+    # A user account's SID only, checked before anything runs. A name such as
+    # 'Administrators' and a group SID such as S-1-1-0 are refused.
+    $addSid = $PSBoundParameters.ContainsKey('AddHyperVAdminSid')
+    if ($addSid -and -not @($script:AllowedSidPatterns | Where-Object { $AddHyperVAdminSid -cmatch $_ })) {
+        Write-ElevatedLine -Level fail -Message "Refusing '$($AddHyperVAdminSid.Trim())': -AddHyperVAdminSid takes one user account's SID (S-1-5-21-... or S-1-12-1-...)."
+        return 2
+    }
     $names = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if ($names.Count -eq 0 -and -not $InstallWsl) {
+    if ($names.Count -eq 0 -and -not $InstallWsl -and -not $addSid) {
         Write-ElevatedLine -Level fail -Message 'No feature name given.'
         return 2
     }
@@ -143,6 +183,15 @@ function Invoke-FeatureRequest {
             return 1
         }
     }
+    if ($addSid) {
+        Write-ElevatedLine -Level info -Message "Adding $AddHyperVAdminSid to Hyper-V Administrators"
+        try { Add-HyperVAdminMember -Sid $AddHyperVAdminSid }
+        catch {
+            if ($restart) { Write-ElevatedLine -Level warn -Message 'The features were enabled and need a restart even though adding the group member failed.' }
+            Write-ElevatedLine -Level fail -Message "Could not add $AddHyperVAdminSid to Hyper-V Administrators: $($_.Exception.Message)"
+            return 1
+        }
+    }
     if ($InstallWsl) {
         $wsl = Invoke-WslRequest
         if ($wsl -eq 1) {
@@ -159,9 +208,11 @@ function Invoke-ElevatedMain {
     # The script body: runs the request and turns a throw into exit code 1.
     [CmdletBinding()]
     [OutputType([int])]
-    param([string[]]$Name = @(), [switch]$InstallWsl)
+    param([string[]]$Name = @(), [switch]$InstallWsl, [string]$AddHyperVAdminSid)
     try {
-        return [int](Invoke-FeatureRequest -Name $Name -InstallWsl:$InstallWsl)
+        $request = @{ Name = $Name; InstallWsl = $InstallWsl }
+        if ($PSBoundParameters.ContainsKey('AddHyperVAdminSid')) { $request.AddHyperVAdminSid = $AddHyperVAdminSid }
+        return [int](Invoke-FeatureRequest @request)
     }
     catch {
         Write-ElevatedLine -Level fail -Message $_.Exception.Message
@@ -171,5 +222,7 @@ function Invoke-ElevatedMain {
 
 # SETUP_DEV_WIN_NO_MAIN=1 lets tests dot-source the functions without running.
 if ($env:SETUP_DEV_WIN_NO_MAIN -ne '1') {
-    exit (Invoke-ElevatedMain -Name $Name -InstallWsl:$InstallWsl)
+    $main = @{ Name = $Name; InstallWsl = $InstallWsl }
+    if ($PSBoundParameters.ContainsKey('AddHyperVAdminSid')) { $main.AddHyperVAdminSid = $AddHyperVAdminSid }
+    exit (Invoke-ElevatedMain @main)
 }

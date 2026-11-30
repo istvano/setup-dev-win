@@ -37,6 +37,7 @@ the default (ADR-015).
 | features | enable `VirtualMachinePlatform` (Hyper-V only with `lab` on Pro, refused on Home); state read via CIM | one UAC prompt from this repo (`script/elevated/`); `wsl --install`/`--update` raise their own |
 | apps | install the missing packages of the selected profiles with winget, the per-user Nerd Font and the Windows-side VS Code extensions of `vscode/extensions.list` (ADR-020, ADR-021, ADR-022, ADR-025); adopts apps already installed; runs on every pass | none from this repository; installers raise their own UAC prompts; never elevates, and the runner refuses an elevated run |
 | dotfiles | latest chezmoi when none is present, apply `.wslconfig` and the PowerShell profile (a differing file is backed up first), offer `wsl --shutdown`, set `POWERSHELL_TELEMETRY_OPTOUT=1`, merge the declared Windows Terminal settings (ADR-024), install the Claude Code managed policy `mcp\managed-settings.json` as `C:\Program Files\ClaudeCode\managed-settings.json` when it is absent or differs (a different file is backed up first; ADR-030); runs on every pass | refuses to run elevated; raises one UAC prompt, from this repository (`script/elevated/Set-ClaudePolicy.ps1`), only when the Claude Code policy is absent or differs |
+| (test machine) | `script/test-vm.ps1`, not a stage: a throwaway Hyper-V Ubuntu VM that runs setup-dev-linux-wsl's `test-install`; `lab` adds Hyper-V Administrators (features stage) and QEMU (apps stage) so it never elevates (ADR-031) | none per run |
 | wsl | image resolved from Microsoft's manifest, cached in `<root>\cache`, SHA256-verified; install `dev`, default user, password, handoff to the Linux repo | none |
 | verify | read-only checks, always run (see OPERATIONS), including the Apps check and an informational drift line | none |
 
@@ -61,7 +62,7 @@ elevates); `Set-ClaudePolicy.ps1` (writes the Claude Code managed policy, ADR-03
 when it differs) and `Enable-Features.ps1` (the two elevations this repository performs,
 through `script/elevated/`; the second enables features with the native `dism.exe`, not
 the DISM cmdlets that fail in MSIX pwsh, ADR-017, and in the same elevated run installs
-and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018). The PowerShell install is the per-user MSIX package and
+and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018; with `lab` it also adds the user to Hyper-V Administrators, S-1-5-32-578, given as one user account's SID, `S-1-5-21-...` or Entra ID `S-1-12-1-...`, and nothing else). The PowerShell install is the per-user MSIX package and
 normally raises none. The repository itself elevates only through `script/elevated/`
 (ADR-004). Under the MSIX pwsh the elevated process is started from its app execution
 alias `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`, otherwise from
