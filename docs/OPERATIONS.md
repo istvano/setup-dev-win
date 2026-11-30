@@ -746,8 +746,8 @@ installed (select `productivity-extra`). Creating the roots does not sign in any
 
 ADR-030. The dotfiles stage installs `mcp\managed-settings.json` as
 `C:\Program Files\ClaudeCode\managed-settings.json`: the Mac's approved MCP catalogue (six
-servers, each an exact pinned command) plus `wslInheritsWindowsSettings: true`, so Claude Code in
-`dev` follows it too. A UAC prompt appears only when the installed file is absent or differs; an
+servers: five exact pinned commands and the Atlassian URL) plus
+`wslInheritsWindowsSettings: true`, so Claude Code in `dev` follows it too. A UAC prompt appears only when the installed file is absent or differs; an
 existing different file is first copied beside it to
 `managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. Before that prompt the console warns
 that the installed file will be replaced, and after a successful install it prints the backup's
@@ -762,14 +762,21 @@ change the effective policy without verify noticing. If the effective policy sur
 `/status` in `claude`: its `Setting sources` line names the managed source in use.
 
 Effect on existing servers: servers outside the catalogue, servers a plugin brings and every
-URL (`serverUrl`) server are refused in Claude Code on Windows and in WSL. The catalogue's own
-Atlassian entry is a `serverCommand` (`mcp-remote`), which is allowed.
+URL server outside the catalogue are refused in Claude Code on Windows and in WSL. The
+catalogue's Atlassian entry is the exact URL `https://mcp.atlassian.com/v2/mcp` (ADR-032). Add
+it with `claude mcp add --transport http -s user atlassian https://mcp.atlassian.com/v2/mcp`
+and sign in with `claude mcp login atlassian`. If you had the old `mcp-remote` entry, run
+`claude mcp remove atlassian` first, and delete `%USERPROFILE%\.mcp-auth` once the new login
+works. Nothing here deletes either for you.
 
-Add a catalogue server: run `claude mcp add <name> -- <exact command>` with the command exactly
-as the catalogue lists it, arguments in order. Servers not in the catalogue are refused. To
-approve a new one, add its `serverCommand` entry with an explicit version to the catalogue.
+Add a catalogue server: for a command, run `claude mcp add <name> -- <exact command>` with the
+command exactly as the catalogue lists it, arguments in order; for a URL, run
+`claude mcp add --transport http <name> <exact URL>`. Servers not in the catalogue are refused.
+To approve a new one, add its `serverCommand` entry with an explicit version, or its exact
+https `serverUrl` (no `*`), to the catalogue.
 
-Bump a pin in all three repositories, by hand, in the same change: setup-dev-mac
+Bump a pin (a `serverCommand` entry; the Atlassian URL entry has none) in all three
+repositories, by hand, in the same change: setup-dev-mac
 `mcp/managed-settings.json`, setup-dev-win `mcp/managed-settings.json` and setup-dev-linux-wsl
 `mcp/catalogue.json`. Then run `pwsh -File script\setup.ps1 -Stage dotfiles` here (one prompt).
 

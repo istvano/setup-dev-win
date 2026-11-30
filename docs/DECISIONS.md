@@ -877,3 +877,46 @@ GitHub's Windows runners offer no Hyper-V.
 
 Rejected: Azure VHD image; everything in this repository's cloud-init (the Linux acceptance
 logic belongs in setup-dev-linux-wsl); driving Hyper-V from the Linux repository.
+
+
+## ADR-032: Atlassian by URL; mcp-remote removed
+
+Status: accepted, 2026-11-30; operator decision. Design: `docs/superpowers/specs/2026-11-30-atlassian-direct-design.md`. The same change is setup-dev-mac ADR-059.
+
+ADR-030 installs the Mac's approved catalogue. Its Atlassian entry was an exact
+`serverCommand`, `npx -y mcp-remote@0.17.2 https://mcp.atlassian.com/v1/sse`. This ADR amends
+that catalogue; ADR-030's text does not name the Atlassian command, so nothing in it is
+superseded. Its description of every entry as an exact command no longer holds for this one.
+
+Review of mcp-remote 0.17.2 (2026-11-30). The repository moved from geelen/mcp-remote to
+punkpeye/mcp-remote in 2026-08. The review found no malicious code and no telemetry. It found one
+Medium: the proactive token refresh (`doRefreshTokens` in `src/lib/node-oauth-client-provider.ts`)
+sends the refresh token to the currently advertised authorization server without checking it
+against the issuer the token came from. The package also keeps the operator's Atlassian OAuth
+tokens in plaintext under `%USERPROFILE%\.mcp-auth`.
+
+Facts (checked 2026-11-30). `POST https://mcp.atlassian.com/v2/mcp` without credentials answers
+401 with a `resource_metadata` pointer. That metadata names exactly one authorization server, on
+`auth.atlassian.com`, which offers dynamic client registration and PKCE S256 and issues refresh
+tokens. Claude Code connects to it directly. Atlassian moves remaining v1 usage onto the v2 tools
+on 2027-03-01, so the SSE endpoint has a date.
+
+Decisions:
+
+- The fifth catalogue entry, still named `atlassian` and still fifth, is now
+  `{ "serverUrl": "https://mcp.atlassian.com/v2/mcp" }`. An exact URL is as specific as the
+  exact command it replaces. Claude Code matches it on that host at port 443.
+- `script/lib/ClaudePolicy.psm1` already required `https://` for a `serverUrl`. It now also
+  refuses a `serverUrl` containing `*`, so a catalogue URL can never be a pattern.
+- The package leaves the path to the Atlassian tokens. Claude Code holds the OAuth session
+  itself; there is no proxy and no pin to bump for this entry.
+- The repository deletes nothing in the operator's home. The old `mcp-remote` server entry and
+  `%USERPROFILE%\.mcp-auth` are removed by the operator (docs/OPERATIONS.md).
+
+Rejected: keeping mcp-remote and hardening around it (a third party stays in the token path, on
+the old endpoint); `managedMcpServers` to load the server in every session (it breaks the
+approved-catalogue pattern: the policy says what may run, the operator adds what they use).
+
+Acceptance, on Windows, after merge: `claude mcp add --transport http -s user atlassian
+https://mcp.atlassian.com/v2/mcp`, then `claude mcp login atlassian`; `claude mcp get atlassian`
+reports Connected with the managed policy installed.
