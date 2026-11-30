@@ -48,7 +48,7 @@ prompts on a first run, each from the source named:
 |---|---|
 | Git installer | README step 2 (`winget install Git.Git`), before this repository runs |
 | PowerShell 7 | stage-0 installs the latest stable package, which is MSIX: a per-user install that normally raises no prompt (ADR-016) |
-| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018); with `lab` it also adds you to Hyper-V Administrators (`-AddHyperVAdminSid`, a SID string only) and asks you to sign out and in |
+| Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018); with `lab` it also adds you to Hyper-V Administrators (`-AddHyperVAdminSid`, one user account's SID only: `S-1-5-21-...` or Entra ID `S-1-12-1-...`) and asks you to sign out and in |
 | Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` is absent or differs from `mcp\managed-settings.json` (ADR-030) |
 | App installers that need admin | winget, per package (the apps stage never elevates); a declined prompt fails only that app; the run continues (ADR-022) |
 
@@ -633,6 +633,10 @@ One-time prerequisites:
    Administrators, but this session started before you were added: sign out and back in so the
    Hyper-V Administrators membership takes effect."
 3. The default `-VmRoot` is `D:\Hyper-V\setup-dev-test`; the drive must exist.
+4. The OpenSSH Client (`ssh-keygen.exe`, inbox in Windows 11) must be present. If it was
+   removed, add it back from an elevated terminal with
+   `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0`, or in Settings > System >
+   Optional features > Add a feature > OpenSSH Client.
 
 Size, for disk and RAM planning: each VM is Generation 2, 4 vCPU, 8 GB static memory, and a
 64 GB (maximum) differencing disk on the cached base image, which is kept in `<VmRoot>\cache`.
@@ -650,22 +654,34 @@ GitHub). `-Profiles` are that repository's profiles. `-Timeout` is minutes. `-Ke
 after a PASS. Exit 0 PASS (or `-Remove` done), 1 FAIL, timeout or error (or a `-Remove` that
 could not remove a VM), 2 refused (the message names the fix: Hyper-V missing and not in
 Hyper-V Administrators, pointing at `-Stage features`; `Default Switch` absent; `-VmRoot` drive
-absent; `qemu-img.exe` missing, pointing at `-Stage apps`; an invalid `-Ref` or `-Profiles`; a
-VM name already taken in the same second). `-Remove` runs the Hyper-V and membership checks
+absent; `qemu-img.exe` missing, pointing at `-Stage apps`; `ssh-keygen.exe` missing, naming the
+OpenSSH Client capability; an invalid `-Ref` or `-Profiles`; a VM name already taken in the same
+second). `-Remove` runs the Hyper-V and membership checks
 too, so it can also exit 2. The first run downloads the image (checked
 against `SHA256SUMS`) into `<VmRoot>\cache`; later runs reuse it.
 
 Reading `<VmRoot>\logs\`: `<vm-name>.log` is the guest's serial console. Look for
 `setup-dev-test-install: ip=<address>`, `ref=<sha>` (the commit tested) and the last marker:
 `PASS`, `FAIL (<step>)` (a test-install step, or `clone` or `launch` from the guest), `FAIL
-(powered off)`, `FAIL (timed out)`, `FAIL (error)` or `FAIL (interrupted)`. The host's own lines
+(powered off)`, `FAIL (timed out)`, `FAIL (serial access denied)`, `FAIL (error)` or `FAIL
+(interrupted)`. The host's own lines
 start `setup-dev-test-vm:`. The guest also keeps `/home/tester/test-install.log`.
 
 A FAIL or timeout leaves the VM turned off and kept. Its log ends with the SSH command, for
 example `ssh -i "<VmRoot>\logs\setup-dev-test-<yyyyMMdd-HHmmss>" tester@<ip>`; run
 `Start-VM -Name <vm-name>` first, since it is off. `-Keep` after a PASS is different: the VM is
-left running and the logged ssh command works directly. When the IP was not seen, read it in
-Hyper-V Manager. Kept VMs' cached base images are never swept.
+left running and the logged ssh command works directly. The line before it gives the VM's MAC:
+the Default Switch's subnet can change at each host boot, so after a restart find the current
+IP with `Get-NetNeighbor -LinkLayerAddress <mac>` (on `vEthernet (Default Switch)`), or use the
+guest's name, `ssh -i "<key>" tester@<vm-name>.mshome.net`. When the IP was not seen, the log
+ends with that `.mshome.net` command. (Hyper-V Manager shows no IP: the generic image runs no
+KVP daemon.) Kept VMs' cached base images are never swept.
+
+`FAIL (serial access denied)` (exit 1) means this account could not open the VM's COM1 pipe, so
+the result cannot be read from it. The VM is left RUNNING with its seed attached, so first boot
+finishes and creates `tester`. Give it a few minutes, reach it as above and run
+`cat ~/test-install.log`, the guest's own copy of the run; or re-run from an elevated terminal.
+`-Remove` deletes the VM and its seed.
 `pwsh -File script\test-vm.ps1 -Remove` deletes each kept `setup-dev-test-*` VM, its directory
 and its key pair; the `.log` files in `<VmRoot>\logs` are kept (delete them by hand when you no
 longer want them). Nothing else in Hyper-V is touched.
@@ -685,11 +701,13 @@ On the machine, in order (design, "Acceptance"):
    boot where the Default Switch landed in 172.30.x.x, the subnet override note.
 
 Still unproven (CI mocks Hyper-V): a non-elevated Hyper-V Administrators member opening the COM1
-named pipe (else the run refuses naming the cause and the guest log is read over SSH); IMAPI2
+named pipe (else the run ends `FAIL (serial access denied)`, exit 1, with the VM left running
+and the guest log read over SSH); IMAPI2
 instantiating in packaged pwsh (else the ISO step runs under Windows PowerShell 5.1); the Hyper-V
 Administrators group existing before the restart; real timings (download, convert, boot, the
-60 s IP wait); the guest IP after `Start-VM` of a kept VM may differ from the logged one (read
-it in Hyper-V Manager); a Ctrl+C exit code; the log tail lost on a hard turn-off (the serial log has it).
+60 s IP wait); the guest IP after `Start-VM` of a kept VM may differ from the logged one
+(`Get-NetNeighbor -LinkLayerAddress <mac>` or `<vm-name>.mshome.net` should find it); the
+serial console at 115200 baud keeping up with the install's output; a Ctrl+C exit code; the log tail lost on a hard turn-off (the serial log has it).
 
 ## Running the gate
 

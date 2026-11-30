@@ -10,7 +10,8 @@
     -InstallWsl the WSL package is then installed and updated by wsl.exe, which
     no longer elevates itself (ADR-018). With -AddHyperVAdminSid the given SID is
     added to the Hyper-V Administrators group (S-1-5-32-578), so the lab profile's
-    test machine can be driven without elevation; the argument must be a SID string. Exit 0 = done, 3010 = restart needed,
+    test machine can be driven without elevation; the argument must be one user
+    account's SID (S-1-5-21-... or Entra ID S-1-12-1-...). Exit 0 = done, 3010 = restart needed,
     1 = a step failed, 2 = refused input. It changes only; it never reads state.
     Its window closes when it exits, so every [warn] and [fail] line is also
     appended, timestamped, to %LOCALAPPDATA%\setup-dev-win\elevated.log, which
@@ -23,8 +24,11 @@
 .PARAMETER InstallWsl
     Also run `wsl.exe --install --no-distribution` then `wsl.exe --update`.
 .PARAMETER AddHyperVAdminSid
-    A SID string (S-1-...) to add to the group with SID S-1-5-32-578. Anything
-    that is not a SID string is refused with exit 2. May be given without -Name.
+    A user account's SID to add to the group with SID S-1-5-32-578: a local or
+    domain account (S-1-5-21-<a>-<b>-<c>-<rid>) or an Entra ID account
+    (S-1-12-1-<a>-<b>-<c>-<d>). Anything else, including well-known group SIDs
+    such as Everyone (S-1-1-0), Authenticated Users (S-1-5-11) or Users
+    (S-1-5-32-545), is refused with exit 2. May be given without -Name.
 #>
 [CmdletBinding()]
 param(
@@ -37,6 +41,14 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 $script:AllowedFeatures = @('VirtualMachinePlatform', 'Microsoft-Hyper-V-All')
+# One user account's SID only, matched case-sensitively with ASCII digits ([0-9], not \d,
+# which matches any Unicode digit) and \z (not $, which also matches before a final
+# newline): a local or domain account, or an Entra ID account. A group SID would hand
+# Hyper-V (and with it the host) to everyone in that group.
+$script:AllowedSidPatterns = @(
+    '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z'
+    '^S-1-12-1-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z'
+)
 $script:ElevatedLogPath = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA (Join-Path 'setup-dev-win' 'elevated.log') } else { $null }
 
 function Write-ElevatedLine {
@@ -137,11 +149,11 @@ function Invoke-FeatureRequest {
         [switch]$InstallWsl,
         [string]$AddHyperVAdminSid
     )
-    # A SID string only: checked, with \z (not $) so a trailing newline cannot pass,
-    # before anything runs. A name such as 'Administrators' is refused.
+    # A user account's SID only, checked before anything runs. A name such as
+    # 'Administrators' and a group SID such as S-1-1-0 are refused.
     $addSid = $PSBoundParameters.ContainsKey('AddHyperVAdminSid')
-    if ($addSid -and $AddHyperVAdminSid -cnotmatch '\AS-1-\d{1,10}(-\d{1,10}){1,14}\z') {
-        Write-ElevatedLine -Level fail -Message "Refusing '$($AddHyperVAdminSid.Trim())': -AddHyperVAdminSid takes a SID string."
+    if ($addSid -and -not @($script:AllowedSidPatterns | Where-Object { $AddHyperVAdminSid -cmatch $_ })) {
+        Write-ElevatedLine -Level fail -Message "Refusing '$($AddHyperVAdminSid.Trim())': -AddHyperVAdminSid takes one user account's SID (S-1-5-21-... or S-1-12-1-...)."
         return 2
     }
     $names = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })

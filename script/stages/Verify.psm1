@@ -73,7 +73,9 @@ function Invoke-VerifyChecks {
     $profiles = @($Context.Profiles)
     $root = [string]$Context.DistroRoot
     $linuxUser = if ($Context.ContainsKey('LinuxUser')) { [string]$Context.LinuxUser } else { '' }
-    $featuresHint = if ($profiles -contains 'lab') { 'pwsh -File script\setup.ps1 -Stage features -Profiles lab' } else { 'pwsh -File script\setup.ps1 -Stage features' }
+    # With lab, the hint names every profile: setup.ps1 records what -Profiles names, so
+    # -Profiles lab alone would drop the rest.
+    $featuresHint = if ($profiles -contains 'lab') { "pwsh -File script\setup.ps1 -Stage features -Profiles $(Get-LabProfileText -Profiles ($profiles -join ','))" } else { 'pwsh -File script\setup.ps1 -Stage features' }
     $results = [System.Collections.Generic.List[pscustomobject]]::new()
 
     # 1. Build and edition.

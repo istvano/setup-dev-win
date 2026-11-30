@@ -26,6 +26,11 @@ $script:StoppableStates = @('Running', 'Paused')
 # New-VM puts the disk at SCSI 0:0; the seed DVD goes next to it.
 $script:DvdController = 0
 $script:DvdLocation = 1
+# The result when this account may not open the COM1 pipe: the VM is left running with its
+# seed attached, so cloud-init can still create tester and the guest log can be read over SSH.
+$script:SerialDeniedResult = 'FAIL (serial access denied)'
+# Hyper-V's Default Switch runs DNS for its guests under <hostname>.mshome.net.
+$script:GuestDnsSuffix = 'mshome.net'
 # Only used to validate -Ref and -Profiles through New-TestVmUserData before anything
 # is created; it never reaches a file.
 $script:ValidationKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIValidationOnlyNotAKey setup-dev-test'
@@ -77,7 +82,7 @@ function Test-TestVmHyperV {
 function Get-TestVmTokenGroupSid {
     # Internal (mockable). The group SIDs in this process's token. Group membership can
     # change before the token does: a member added since sign-in is not in it yet.
-    @([System.Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object { $_.Value })
+    @(Get-CurrentTokenGroupSid)
 }
 
 function Test-TestVmHyperVToken {
@@ -103,10 +108,7 @@ function Get-TestVmLabProfileText {
     $recorded = $null
     try { $recorded = Get-SetupSetting -Name 'profiles' }
     catch { Write-Verbose "No recorded profiles: $($_.Exception.Message)" }
-    if (-not $recorded) { return '<your profiles>,lab' }
-    $list = @($recorded -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if ($list -notcontains 'lab') { $list += 'lab' }
-    $list -join ','
+    Get-LabProfileText -Profiles ([string]$recorded)
 }
 
 function Assert-TestVmPrerequisite {
@@ -116,7 +118,8 @@ function Assert-TestVmPrerequisite {
     .DESCRIPTION
         Checks, in order: the Hyper-V module and vmms service; that the session is
         elevated or carries Hyper-V Administrators (S-1-5-32-578) in its token, matched by
-        SID; the Default Switch; the drive of -VmRoot; qemu-img.exe. A user added to the
+        SID; the Default Switch; the drive of -VmRoot; qemu-img.exe; ssh-keygen.exe (the
+        OpenSSH Client, which Windows may lack when the optional feature was removed). A user added to the
         group since sign-in is told to sign out and back in. Never elevates, never prompts.
     .PARAMETER VmRoot
         Where the VMs, cache and logs live.
@@ -148,6 +151,9 @@ function Assert-TestVmPrerequisite {
     }
     if (-not (Get-QemuImgPath)) {
         throw "qemu-img.exe was not found (PATH or %ProgramFiles%\qemu). It comes with the lab profile: pwsh -File script\setup.ps1 -Stage apps -Profiles $profiles"
+    }
+    if (-not (Get-TestVmSshKeygenPath)) {
+        throw 'ssh-keygen.exe (the OpenSSH Client) was not found (PATH or %SystemRoot%\System32\OpenSSH). Add the Windows capability from an elevated terminal: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0, or in Settings > System > Optional features > Add a feature > OpenSSH Client. test-vm.ps1 never elevates.'
     }
 }
 
@@ -244,9 +250,7 @@ function Remove-TestVm {
         Remove-VM -Name $Name -Force -Confirm:$false
     }
     if ($VmRoot) { $directories.Add((Join-Path $VmRoot $Name)) }
-    foreach ($directory in $directories) {
-        if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
-    }
+    foreach ($directory in $directories) { Remove-TestVmPath -Path $directory }
     if ($VmRoot) {
         $key = Join-Path (Join-Path $VmRoot 'logs') $Name
         foreach ($file in $key, "$key.pub") {
@@ -267,22 +271,59 @@ function Stop-TestVm {
     $true
 }
 
-function Dismount-TestVmSeed {
-    # Internal. Ejects the seed ISO from the VM's DVD drive and deletes the file.
-    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$SeedIso)
-    Assert-TestVmName -Name $Name
-    Set-VMDvdDrive -VMName $Name -ControllerNumber $script:DvdController -ControllerLocation $script:DvdLocation -Path $null
-    # Hyper-V can hold the file for a moment after the eject.
+function Remove-TestVmPath {
+    # Internal. Deletes a file or directory (recursively), retrying for a moment: Hyper-V can
+    # hold a file briefly after an eject or Remove-VM. Absent is success; throws after 5 tries.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Internal; the callers gate on ShouldProcess or are part of the run the operator started.')]
+    param([Parameter(Mandatory)][string]$Path)
     for ($attempt = 1; $attempt -le 5; $attempt++) {
-        if (-not (Test-Path -LiteralPath $SeedIso)) { return }
+        if (-not (Test-Path -LiteralPath $Path)) { return }
         try {
-            Remove-Item -LiteralPath $SeedIso -Force
+            Remove-Item -LiteralPath $Path -Recurse -Force
             return
         }
         catch {
             if ($attempt -eq 5) { throw }
             Start-Sleep -Milliseconds 500
         }
+    }
+}
+
+function Dismount-TestVmSeed {
+    # Internal. Ejects the seed ISO from the VM's DVD drive and deletes the file.
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$SeedIso)
+    Assert-TestVmName -Name $Name
+    Set-VMDvdDrive -VMName $Name -ControllerNumber $script:DvdController -ControllerLocation $script:DvdLocation -Path $null
+    Remove-TestVmPath -Path $SeedIso
+}
+
+function Get-TestVmMacText {
+    # Internal. The VM's MAC as Get-NetNeighbor prints it (00-15-5D-0A-1B-2C), or $null when
+    # it cannot be read. Hyper-V assigns a dynamic MAC at the first start.
+    param([Parameter(Mandatory)][string]$Name)
+    Assert-TestVmName -Name $Name
+    try { $mac = [string](@(Get-VMNetworkAdapter -VMName $Name)[0].MacAddress) }
+    catch {
+        Write-Verbose "The MAC of $Name could not be read: $($_.Exception.Message)"
+        return $null
+    }
+    if ($mac -cnotmatch '\A[0-9A-Fa-f]{12}\z' -or $mac -match '\A0{12}\z') { return $null }
+    $mac.ToUpperInvariant() -creplace '([0-9A-F]{2})(?!$)', '$1-'
+}
+
+function Get-TestVmReachLine {
+    # Internal. The log lines that find a kept VM on the Default Switch: its MAC with the
+    # Get-NetNeighbor command that maps it to an IP, and the guest's DNS name. The guest
+    # runs no KVP daemon, so Hyper-V Manager shows no IP, and the switch's subnet can change
+    # at every host boot.
+    param([Parameter(Mandatory)][string]$Name)
+    $mac = Get-TestVmMacText -Name $Name
+    if ($mac) {
+        "setup-dev-test-vm: VM $Name has MAC $mac; find its current IP with Get-NetNeighbor -LinkLayerAddress $mac (on vEthernet (Default Switch)), or reach it by name as $Name.$script:GuestDnsSuffix"
+    }
+    else {
+        "setup-dev-test-vm: the MAC could not be read (Get-VMNetworkAdapter -VMName $Name shows it; Get-NetNeighbor -LinkLayerAddress <mac> on vEthernet (Default Switch) maps it to an IP); reach VM $Name by name as $Name.$script:GuestDnsSuffix"
     }
 }
 
@@ -309,7 +350,8 @@ function Connect-TestVmPipe {
 function Open-TestVmSerial {
     # Internal (mockable). Connects to the named pipe Hyper-V serves for COM1, waiting up
     # to TimeoutMilliseconds. Returns a session @{ Stream; Reader; Pending }, or $null
-    # when the pipe is not there (yet). Access denied throws a message naming the cause.
+    # when the pipe is not there (yet). Access denied throws UnauthorizedAccessException
+    # naming the pipe, which Read-TestVmSerial turns into FAIL (serial access denied).
     param([Parameter(Mandatory)][string]$PipeName, [int]$TimeoutMilliseconds = 1000)
     try { $pipe = Connect-TestVmPipe -PipeName $PipeName -TimeoutMilliseconds $TimeoutMilliseconds }
     catch {
@@ -317,7 +359,7 @@ function Open-TestVmSerial {
         $cause = $_.Exception.GetBaseException()
         if ($cause -is [System.TimeoutException] -or $cause -is [System.IO.IOException]) { return $null }
         if ($cause -isnot [System.UnauthorizedAccessException]) { throw }
-        throw "Access to the serial pipe \\.\pipe\$PipeName was denied: this account (a non-elevated member of Hyper-V Administrators) could not open the VM's COM1 pipe, so the result cannot be read from it. The VM is kept: read the guest's own log over SSH (cat ~/test-install.log, with the ssh line at the end of this run's log), or run test-vm.ps1 from an elevated terminal."
+        throw [System.UnauthorizedAccessException]::new("Access to the serial pipe \\.\pipe\$PipeName was denied: this account could not open the VM's COM1 pipe.", $cause)
     }
     @{ Stream = $pipe; Reader = [System.IO.StreamReader]::new($pipe, [System.Text.UTF8Encoding]::new($false)); Pending = $null }
 }
@@ -366,8 +408,9 @@ function Read-TestVmSerial {
         "setup-dev-test-install: ip=<address>" calls OnIp once with the address (empty
         when the guest saw none), "ref=<sha>" is reported, and "PASS" or "FAIL (<step>)"
         ends the read. A VM that stays off for 5 s while its pipe is gone ends it as
-        FAIL (powered off). Every wait is at most a second, so the whole read is bounded by
-        Timeout and Ctrl+C is honoured.
+        FAIL (powered off). A pipe this account may not open ends it at once as
+        FAIL (serial access denied). Every wait is at most a second, so the whole read is
+        bounded by Timeout and Ctrl+C is honoured.
     .PARAMETER PipeName
         <vm-name>-com1 of a setup-dev-test-<yyyyMMdd-HHmmss> VM; anything else is refused.
     .PARAMETER LogPath
@@ -377,7 +420,8 @@ function Read-TestVmSerial {
     .PARAMETER OnIp
         Called once with the guest's address when its ip= line arrives.
     .OUTPUTS
-        'PASS', 'FAIL (<step>)', 'FAIL (powered off)' or 'FAIL (timed out)'.
+        'PASS', 'FAIL (<step>)', 'FAIL (powered off)', 'FAIL (serial access denied)' or
+        'FAIL (timed out)'.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -404,7 +448,13 @@ function Read-TestVmSerial {
     try {
         $deadline = (Get-TestVmUtcNow).AddMinutes($Timeout)
         while ((Get-TestVmUtcNow) -lt $deadline) {
-            if ($null -eq $session) { $session = Open-TestVmSerial -PipeName $PipeName -TimeoutMilliseconds 1000 }
+            if ($null -eq $session) {
+                try { $session = Open-TestVmSerial -PipeName $PipeName -TimeoutMilliseconds 1000 }
+                catch [System.UnauthorizedAccessException] {
+                    Write-Warn $_.Exception.Message
+                    return $script:SerialDeniedResult
+                }
+            }
             if ($null -ne $session) {
                 $read = Read-TestVmSerialLine -Session $session -TimeoutMilliseconds 1000
                 if ($read.Kind -eq 'Idle') { continue }
@@ -505,10 +555,12 @@ function Add-TestVmLogLine {
 
 function Complete-TestVmRun {
     # Internal. Runs from Invoke-TestVmCommand's finally block, so also after an exception
-    # or Ctrl+C. A PASS removes the VM (unless -Keep, which leaves it running); anything
-    # else turns the VM off and keeps it. Without a VM nothing is worth keeping, so the
-    # run's directory and key are removed. Each step is guarded so one failure does not
-    # skip the rest; the log ends with the ssh command when a VM is kept.
+    # or Ctrl+C. A PASS removes the VM (unless -Keep, which leaves it running); a serial
+    # pipe this account may not open leaves it running with its seed attached (cloud-init
+    # has not created tester yet); anything else turns the VM off and keeps it. Without a
+    # VM nothing is worth keeping, so the run's directory and key are removed. Each step is
+    # guarded so one failure does not skip the rest; the log ends with the ssh command
+    # when a VM is kept.
     param([Parameter(Mandatory)][hashtable]$Run, [Parameter(Mandatory)][string]$VmRoot, [switch]$Keep)
 
     $name = $Run.Name
@@ -524,9 +576,16 @@ function Complete-TestVmRun {
     $result = $Run.Result
 
     $kept = $false
+    $denied = $result -eq $script:SerialDeniedResult
     if ($result -eq 'PASS' -and $Keep) {
         $kept = $true
         $lines.Add("setup-dev-test-vm: result: PASS; VM $name kept running (-Keep)")
+    }
+    elseif ($denied -and $Run.VmMayExist) {
+        # Not turned off and the seed not ejected: first boot is still running, and the
+        # guest's own log is the only way left to the result.
+        $kept = $true
+        $lines.Add("setup-dev-test-vm: result: $result; this account could not open \\.\pipe\$name-com1, so VM $name is left running with its seed attached for cloud-init to finish")
     }
     elseif ($result -ne 'PASS' -and $Run.VmMayExist) {
         try { $kept = Stop-TestVm -Name $name }
@@ -536,7 +595,7 @@ function Complete-TestVmRun {
         }
         if ($kept) { $lines.Add("setup-dev-test-vm: result: $result; VM $name is turned off and kept: Start-VM -Name $name to inspect it, pwsh -File script\test-vm.ps1 -Remove to delete it") }
     }
-    if ($kept -and -not $Run.SeedDetached) {
+    if ($kept -and -not $denied -and -not $Run.SeedDetached) {
         # No ip= line was read: the seed ISO is still attached. Eject and delete it now.
         try {
             Dismount-TestVmSeed -Name $name -SeedIso $Run.SeedIso
@@ -565,8 +624,13 @@ function Complete-TestVmRun {
         catch { $lines.Add("setup-dev-test-vm: result: $result; removing this run's files failed: $($_.Exception.Message)") }
     }
     if ($kept -and $Run.Key) {
-        if ($Run.Ip) { $lines.Add(('ssh -i "{0}" tester@{1}' -f $Run.Key, $Run.Ip)) }
-        else { $lines.Add(('setup-dev-test-vm: the guest''s IP was not seen; read it in Hyper-V Manager (Networking tab), then: ssh -i "{0}" tester@<ip>' -f $Run.Key)) }
+        if (-not $Run.Ip) { $lines.Add('setup-dev-test-vm: the guest''s IP was not seen.') }
+        $lines.Add((Get-TestVmReachLine -Name $name))
+        if ($denied) {
+            $lines.Add("setup-dev-test-vm: give the guest a few minutes to install, then read its result over SSH with cat ~/test-install.log (the run continues there), or re-run from an elevated terminal. pwsh -File script\test-vm.ps1 -Remove deletes the VM and its seed.")
+        }
+        $target = if ($Run.Ip) { $Run.Ip } else { "$name.$script:GuestDnsSuffix" }
+        $lines.Add(('ssh -i "{0}" tester@{1}' -f $Run.Key, $target))
     }
 
     try {

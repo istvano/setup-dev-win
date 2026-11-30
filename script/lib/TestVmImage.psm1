@@ -93,6 +93,9 @@ function Get-TestVmBaseImage {
         server cloud image, requires its SHA-256 to match (a mismatch deletes the download
         and throws), converts it with qemu-img, deletes the .img and removes older bases,
         except those in KeepParents. An old base that cannot be deleted is a warning.
+        The download and the conversion use per-run names (a GUID suffix), so a concurrent
+        run never deletes another's file in progress; when another run finished the same
+        base first, that base is kept and this run's conversion dropped.
         The listing is fetched on every run; the image only when its hash is new.
     .PARAMETER CacheDir
         Cache directory (<VmRoot>\cache). Created when absent.
@@ -128,9 +131,10 @@ function Get-TestVmBaseImage {
 
     if (-not (Get-QemuImgPath)) { throw 'qemu-img.exe was not found. Install the lab profile (QEMU), then retry.' }
 
-    $image = Join-Path $CacheDir $imageName
-    $partial = "$base.partial"
-    foreach ($stale in $image, $partial) { Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue }
+    # Per-run names: a fixed name would let one run delete another's file in progress.
+    $token = [guid]::NewGuid().ToString('N')
+    $image = Join-Path $CacheDir "$imageName.$token"
+    $partial = "$base.$token.partial"
 
     Write-Info "Downloading $imageName"
     try {
@@ -139,7 +143,8 @@ function Get-TestVmBaseImage {
         if ($actual -ne $expected) { throw "SHA256 mismatch for ${imageName}: expected $expected, got $actual" }
         Write-Info 'Converting the image to VHDX'
         Convert-TestVmImage -Source $image -Destination $partial
-        Move-Item -LiteralPath $partial -Destination $base -Force
+        # Another run may have finished the same base meanwhile, and its VM may hold it open.
+        if (-not (Test-Path -LiteralPath $base)) { Move-Item -LiteralPath $partial -Destination $base }
     }
     finally {
         foreach ($leftover in $image, $partial) { Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue }

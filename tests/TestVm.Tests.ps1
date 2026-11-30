@@ -634,7 +634,7 @@ Describe 'TestVm' {
             $lines[-1] | Should -BeExactly ('ssh -i "{0}" tester@setup-dev-test-20261130-101500.mshome.net' -f $script:F.KeyPath)
             Should -Invoke -ModuleName TestVm Write-Warn -ParameterFilter { $Message -like 'FAIL (serial access denied)*' }
         }
-        It 'a MAC that cannot be read still ends the log with the ssh line to <vm-name>.mshome.net' {
+        It 'a MAC that cannot be read still ends the log with the ssh line to the VM''s mshome.net name' {
             Mock -ModuleName TestVm Get-VMNetworkAdapter { throw 'adapter unreadable' }
             Mock -ModuleName TestVm Get-TestVmUtcNow { $script:F.Now = $script:F.Now.AddMinutes(1); $script:F.Now }
             Invoke-TestVmCommand -VmRoot $script:F.Root -Timeout 5 | Should -Be 1

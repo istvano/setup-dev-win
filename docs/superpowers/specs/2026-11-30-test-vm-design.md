@@ -131,7 +131,7 @@ It closes two roadmap items at once:
     no password login;
   - writes the marker file `/etc/setup-dev-test-machine` (content: the run id);
   - `runcmd`: clone `https://github.com/istvano/setup-dev-linux-wsl` at `-Ref`
-    (branch, tag or commit; default `main`) into `/home/tester/setup-dev-linux-wsl` as
+    (branch, tag or commit; default `main`) into `~/workspace/setup-dev-linux-wsl` as
     `tester`, then run `script/test-install` as `tester` with its output also written to
     the serial console.
 - VM: Generation 2, Secure Boot on with the `MicrosoftUEFICertificateAuthority` template
@@ -147,8 +147,11 @@ It closes two roadmap items at once:
   (default 60 minutes → FAIL "timed out", VM kept).
 - **SSH** for a kept VM: the per-run private key stays in `<VmRoot>\logs\` (ACL: current
   user only) and the log ends with the `ssh -i … tester@<ip>` line when the guest's IP
-  is known (Hyper-V integration services report it if the image runs the KVP daemon;
-  otherwise the log says to read the IP in Hyper-V Manager). Inbox Windows OpenSSH client.
+  is known, else `ssh -i … tester@<vm-name>.mshome.net`, after a line with the VM's MAC
+  and `Get-NetNeighbor -LinkLayerAddress <mac>` (amendment, 2026-11-30, from the final
+  review: the generic image runs no KVP daemon, so Hyper-V Manager shows no IP, and the
+  Default Switch's subnet can change at each host boot). Inbox Windows OpenSSH client;
+  `test-vm.ps1` refuses, naming the optional feature, when `ssh-keygen` is missing.
 
 ### `script/test-install` (setup-dev-linux-wsl)
 
@@ -239,7 +242,9 @@ touched; nothing else in Hyper-V is read or changed.
 - The guest clones to the production path `~/workspace/setup-dev-linux-wsl`.
 - Whether a non-elevated member of Hyper-V Administrators can read the COM1 named pipe
   is confirmed in the on-machine acceptance; if not, the log falls back to what the guest
-  wrote over SSH, and the ADR says so.
+  wrote over SSH, and the ADR says so. (Amendment, 2026-11-30, from the final review: that
+  run ends `FAIL (serial access denied)`, exit 1, and leaves the VM running with its seed
+  attached, so first boot can still create `tester`.)
 
 ## Left to the builder
 

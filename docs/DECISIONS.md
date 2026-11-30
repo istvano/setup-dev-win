@@ -787,14 +787,20 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
   out of scope and are open items in `TASKS.md`; nothing here is an isolation boundary.
   W6's "done" is: the setup-dev-linux-wsl bootstrap passes in a VM started by `test-vm.ps1`.
 - **No elevation per run (changes ADR-008).** With `lab`, `Enable-Features.ps1` takes
-  `-AddHyperVAdminSid` (the SID string only) and adds the current user to the local Hyper-V
-  Administrators group, `S-1-5-32-578`, matched by SID, never by name. The features stage
+  `-AddHyperVAdminSid` and adds the current user to the local Hyper-V Administrators group,
+  `S-1-5-32-578`, matched by SID, never by name. Only one user account's SID is accepted
+  (`^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z`, or Entra ID `^S-1-12-1-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z`,
+  case-sensitive); a group SID such as `S-1-1-0` (Everyone), `S-1-5-11` or `S-1-5-32-545`
+  would hand Hyper-V to every member and is refused with exit 2. The features stage
   launches the elevated script also when the user is not yet a member. A sign-out and in is
   needed once. `test-vm.ps1` checks the process TOKEN (`WindowsIdentity.GetCurrent().Groups`
   contains the SID) or elevation, not group membership: a member whose session predates the
   change is refused with "sign out and back in so the Hyper-V Administrators membership takes
   effect". verify gains `Hyper-V Administrators`: with `lab` you are in it, without `lab` you
-  are not. The group is Hyper-V administration without a UAC prompt, i.e. a standing grant of
+  are not; its hint names every recorded profile plus `lab`, since `-Profiles lab` alone
+  would replace the recorded set. Membership is read from the token first, then from the
+  group (`Get-LocalGroupMember` fails on a group with an orphaned or Entra ID member). The
+  group is Hyper-V administration without a UAC prompt, i.e. a standing grant of
   Hyper-V control to the daily account; that is the trade for no prompt per run.
 - **The image.** Ubuntu's generic `resolute-server-cloudimg-amd64.img`
   (`https://cloud-images.ubuntu.com/releases/<release>/release/`; the release name comes from
@@ -819,7 +825,8 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
   a per-run SSH key, no password login, the marker `/etc/setup-dev-test-machine` (the run id).
   The clone (as `tester` through `runuser`, `git checkout <ref> --`) goes to
   `/home/tester/workspace/setup-dev-linux-wsl`. `test-install` is launched with
-  `systemd-run --no-block` as a transient unit, outside cloud-init's final stage: run from
+  `systemd-run --no-block` as a transient unit (after `stty -F /dev/ttyS0 115200`, so the
+  console does not throttle the output at 9600 baud), outside cloud-init's final stage: run from
   `runcmd`, its `cloud-init status --wait` would wait for the stage that is running it. Its
   output goes to `/dev/ttyS0` and is also tee'd to `/home/tester/test-install.log` in the guest.
   The seed ISO is ejected and deleted after the guest's `ip=` line (first boot is over).
@@ -827,21 +834,33 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
   `<VmRoot>\logs\<vm-name>.log`. Lines: `setup-dev-test-install: ip=<address>` (empty when none
   was seen in 60 s), `ref=<sha>` (the tested commit), then `PASS` or `FAIL (<step>)`. The host
   adds `FAIL (clone)` and `FAIL (launch)` from the guest, and `FAIL (powered off)`, `FAIL
-  (timed out)`, `FAIL (error)` and `FAIL (interrupted)` itself. The guest IP is printed to the
+  (timed out)`, `FAIL (serial access denied)`, `FAIL (error)` and `FAIL (interrupted)` itself. The guest IP is printed to the
   console rather than read through Hyper-V's KVP service, which the generic image does not run.
-- **Outcomes.** PASS: VM and files deleted, exit 0 (unless `-Keep`). Anything else: VM turned
-  off and kept, exit 1, the log ends with `ssh -i "<key>" tester@<ip>`. The private key lives
-  in `<VmRoot>\logs\` with an ACL for the current user only. `-Remove` deletes every kept
-  VM. Names match `^setup-dev-test-\d{8}-\d{6}$`; nothing else is ever read, stopped or
-  removed, and a same-second name that already exists is refused before anything changes.
+- **Outcomes.** PASS: VM and files deleted, exit 0 (unless `-Keep`). `FAIL (serial access
+  denied)`: the account could not open the COM1 pipe; the VM is left RUNNING with its seed
+  attached (cloud-init has not created `tester` yet, and the guest's own
+  `~/test-install.log` is the only way left to the result), exit 1, and the log says to read
+  that file over SSH or re-run from an elevated terminal; the seed goes with `-Remove`.
+  Anything else: VM turned off and kept, exit 1. A kept VM's log ends with
+  `ssh -i "<key>" tester@<ip>`, or `tester@<vm-name>.mshome.net` (the Default Switch's DNS
+  name for the guest) when no IP was seen, after a line giving the VM's MAC and
+  `Get-NetNeighbor -LinkLayerAddress <mac>` on `vEthernet (Default Switch)`: the generic image
+  runs no KVP daemon, so Hyper-V Manager shows no IP, and the switch's subnet can change at
+  each host boot. The private key lives in `<VmRoot>\logs\` with an ACL for the current user
+  only. `-Remove` deletes every kept VM, retrying a directory Hyper-V still holds for a
+  moment. Names match `^setup-dev-test-[0-9]{8}-[0-9]{6}\z`; nothing else is ever read,
+  stopped or removed, and a same-second name that already exists is refused before anything
+  changes.
 - **Kept VMs' base images.** The sweep of old cached bases skips the parent of every kept VM's
   differencing disk (`-KeepParents`), so a new image never orphans a kept VM; a sweep failure
-  warns and is never fatal.
+  warns and is never fatal. The download and the conversion use per-run names (a GUID
+  suffix), so concurrent runs never delete each other's files in progress.
 - **Refusals (exit 2, naming the fix).** Hyper-V module or `vmms` absent; neither elevated nor
   in the token's Hyper-V Administrators (or the sign-out message above); `Default Switch`
   absent (found by Id `c08cb7b8-9b3c-408e-8e30-5e16a3aeb444`, not by name); `-VmRoot` not on an
-  existing drive; `qemu-img.exe` absent; an invalid `-Ref` or `-Profiles`; a VM name already
-  taken in the same second. The pointers match the stage: `-Stage features` for Hyper-V and
+  existing drive; `qemu-img.exe` absent; `ssh-keygen.exe` (the OpenSSH Client) absent, naming
+  `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0` or Settings > Optional
+  features; an invalid `-Ref` or `-Profiles`; a VM name already taken in the same second. The pointers match the stage: `-Stage features` for Hyper-V and
   the group, `-Stage apps` for `qemu-img`. `-Remove` runs the Hyper-V and membership checks
   only, so it can exit 2; it deletes each kept VM, its directory and key pair, and keeps the
   `.log` files.
@@ -849,8 +868,9 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
   host boot and clash with the substrate's; test-install handles that on the guest side.
 
 Not proven off the machine: whether a non-elevated Hyper-V Administrators member can open the
-COM1 pipe (if access is denied, the run is kept with a message naming the cause and the log
-falls back to the guest's own `~/test-install.log` over SSH), and whether IMAPI2 instantiates
+COM1 pipe (if access is denied, the run ends `FAIL (serial access denied)` with exit 1, the
+VM is left running with its seed attached, and the result is read from the guest's own
+`~/test-install.log` over SSH), and whether IMAPI2 instantiates
 in packaged pwsh (ADR-017 saw DISM's COM class fail there; the fallback is Windows PowerShell
 5.1 for the ISO step). CI runs the logic with Hyper-V, web requests and native tools mocked;
 GitHub's Windows runners offer no Hyper-V.

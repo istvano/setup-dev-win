@@ -115,7 +115,7 @@ function Invoke-FeaturesStage {
         switch ($code) {
             0 { }
             3010 { $rebootNeeded = $true }
-            2 { Write-Warn 'The elevated script refused: a feature name is not allowlisted.'; return 'failed' }
+            2 { Write-Warn 'The elevated script refused its input: a feature name that is not allowlisted, or a SID that is not a user account''s (details above).'; return 'failed' }
             1 { Write-Warn "The elevated script failed (details above; log: $(if ($log) { $log } else { 'elevated.log' }))."; return 'failed' }
             default { Write-Warn "The elevated script exited with code $code."; return 'failed' }
         }
