@@ -9,10 +9,6 @@ BeforeAll {
         [System.Security.Cryptography.SHA256]::HashData($script:ImgBytes)).Replace('-', '').ToLowerInvariant()
     $script:ImgName = 'resolute-server-cloudimg-amd64.img'
     function script:New-Dir { Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')) }
-    function script:Set-Sums {
-        param([string]$Text)
-        $script:SumsText = $Text
-    }
 }
 
 Describe 'Get-TestVmSha256Sums' {
@@ -41,7 +37,7 @@ Describe 'Get-QemuImgPath' {
         try {
             $env:ProgramFiles = $pf
             Mock -ModuleName TestVmImage Get-Command { $null }
-            Get-QemuImgPath | Should -Be (Join-Path $pf 'qemu/qemu-img.exe')
+            Get-QemuImgPath | Should -Be (Join-Path (Join-Path $pf 'qemu') 'qemu-img.exe')
         }
         finally { $env:ProgramFiles = $saved }
     }
@@ -59,10 +55,12 @@ Describe 'Get-QemuImgPath' {
 Describe 'Get-TestVmBaseImage' {
     BeforeEach {
         $script:Cache = New-Dir
-        $script:Sums = "$script:ImgHash *$script:ImgName`n"
+        # Mock bodies run in the module's scope: share mutable state by reference.
+        $state = @{ Sums = "$script:ImgHash *$script:ImgName`n"; Bytes = $script:ImgBytes }
+        $script:State = $state
         Mock -ModuleName TestVmImage Get-QemuImgPath { 'C:\fake\qemu-img.exe' }
-        Mock -ModuleName TestVmImage Get-TestVmText { $script:Sums }
-        Mock -ModuleName TestVmImage Invoke-TestVmDownload { [System.IO.File]::WriteAllBytes($OutFile, $script:ImgBytes) }
+        Mock -ModuleName TestVmImage Get-TestVmText { $state.Sums }.GetNewClosure()
+        Mock -ModuleName TestVmImage Invoke-TestVmDownload { [System.IO.File]::WriteAllBytes($OutFile, $state.Bytes) }.GetNewClosure()
         Mock -ModuleName TestVmImage Convert-TestVmImage { Set-Content -LiteralPath $Destination -Value 'vhdx' }
     }
 
@@ -78,25 +76,25 @@ Describe 'Get-TestVmBaseImage' {
     It 'downloads the image from the release directory' {
         Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
         Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 1 -Exactly -ParameterFilter {
-            $Uri -eq "https://cloud-images.ubuntu.com/releases/resolute/release/$script:ImgName"
+            $Uri -eq 'https://cloud-images.ubuntu.com/releases/resolute/release/resolute-server-cloudimg-amd64.img'
         }
     }
 
     It 'deletes the download and throws on a hash mismatch, without converting' {
-        $script:Sums = "$('0' * 64) *$script:ImgName`n"
+        $script:State.Sums = "$('0' * 64) *$script:ImgName`n"
         { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw '*SHA256*'
         Get-ChildItem -LiteralPath $script:Cache | Should -BeNullOrEmpty
         Should -Invoke -ModuleName TestVmImage Convert-TestVmImage -Times 0 -Exactly
     }
 
     It 'throws when SHA256SUMS has no entry for the image' {
-        $script:Sums = "$('a' * 64) *other.img`n"
+        $script:State.Sums = "$('a' * 64) *other.img`n"
         { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw "*$script:ImgName*"
         Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
     }
 
     It 'throws when SHA256SUMS has two entries for the image' {
-        $script:Sums = "$('a' * 64) *$script:ImgName`n$('b' * 64) *$script:ImgName`n"
+        $script:State.Sums = "$('a' * 64) *$script:ImgName`n$('b' * 64) *$script:ImgName`n"
         { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Throw "*$script:ImgName*"
         Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 0 -Exactly
     }
@@ -111,10 +109,10 @@ Describe 'Get-TestVmBaseImage' {
 
     It 'builds a new base for a new hash and removes the old one' {
         $old = Get-TestVmBaseImage -CacheDir $script:Cache
-        $script:ImgBytes = [System.Text.Encoding]::ASCII.GetBytes('a newer cloud image')
+        $script:State.Bytes = [System.Text.Encoding]::ASCII.GetBytes('a newer cloud image')
         $newHash = [System.BitConverter]::ToString(
-            [System.Security.Cryptography.SHA256]::HashData($script:ImgBytes)).Replace('-', '').ToLowerInvariant()
-        $script:Sums = "$newHash *$script:ImgName`n"
+            [System.Security.Cryptography.SHA256]::HashData($script:State.Bytes)).Replace('-', '').ToLowerInvariant()
+        $script:State.Sums = "$newHash *$script:ImgName`n"
         $new = Get-TestVmBaseImage -CacheDir $script:Cache
         $new | Should -Be (Join-Path $script:Cache "base-$newHash.vhdx")
         Test-Path -LiteralPath $new | Should -BeTrue
@@ -141,7 +139,7 @@ Describe 'Convert-TestVmImage' {
         $log = Join-Path $dir 'args.txt'
         $fake = Join-Path $dir 'qemu-img.cmd'
         Set-Content -LiteralPath $fake -Value "@echo %* > `"$log`"" -Encoding ascii
-        Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }
+        Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }.GetNewClosure()
         Convert-TestVmImage -Source 'in.img' -Destination 'out.vhdx'
         (Get-Content -LiteralPath $log -Raw) | Should -Match 'convert -O vhdx -o subformat=dynamic in.img out.vhdx'
     }
