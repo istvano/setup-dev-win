@@ -312,10 +312,13 @@ function Open-TestVmSerial {
     # when the pipe is not there (yet). Access denied throws a message naming the cause.
     param([Parameter(Mandatory)][string]$PipeName, [int]$TimeoutMilliseconds = 1000)
     try { $pipe = Connect-TestVmPipe -PipeName $PipeName -TimeoutMilliseconds $TimeoutMilliseconds }
-    catch [System.UnauthorizedAccessException] {
+    catch {
+        # Classified by the underlying .NET exception, however PowerShell wrapped it.
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -is [System.TimeoutException] -or $cause -is [System.IO.IOException]) { return $null }
+        if ($cause -isnot [System.UnauthorizedAccessException]) { throw }
         throw "Access to the serial pipe \\.\pipe\$PipeName was denied: this account (a non-elevated member of Hyper-V Administrators) could not open the VM's COM1 pipe, so the result cannot be read from it. The VM is kept: read the guest's own log over SSH (cat ~/test-install.log, with the ssh line at the end of this run's log), or run test-vm.ps1 from an elevated terminal."
     }
-    catch [System.TimeoutException], [System.IO.IOException] { return $null }
     @{ Stream = $pipe; Reader = [System.IO.StreamReader]::new($pipe, [System.Text.UTF8Encoding]::new($false)); Pending = $null }
 }
 

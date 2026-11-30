@@ -137,6 +137,8 @@ Describe 'Get-TestVmBaseImage' {
         $newHash = [System.BitConverter]::ToString(
             [System.Security.Cryptography.SHA256]::HashData($script:State.Bytes)).Replace('-', '').ToLowerInvariant()
         $script:State.Sums = "$newHash *$script:ImgName`n"
+        # Pester 6 has no fall-through to the real command: the default mock deletes files.
+        Mock -ModuleName TestVmImage Remove-Item { foreach ($file in @($LiteralPath)) { if ($file -and [System.IO.File]::Exists($file)) { [System.IO.File]::Delete($file) } } }
         Mock -ModuleName TestVmImage Remove-Item { throw 'The process cannot access the file because it is being used by another process.' } -ParameterFilter { "$LiteralPath" -like '*base-*.vhdx' -and "$LiteralPath" -notlike '*.partial' }
         Mock -ModuleName TestVmImage Write-Warning { }
         $new = Get-TestVmBaseImage -CacheDir $script:Cache

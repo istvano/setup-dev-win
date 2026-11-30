@@ -363,14 +363,6 @@ Describe 'TestVm' {
             $result.Count | Should -Be 1
             $result[0] | Should -BeExactly 'PASS'
         }
-        It 'Open-TestVmSerial names the cause when access to the pipe is denied' {
-            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.UnauthorizedAccessException]::new('Access to the path is denied.') }
-            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw '*setup-dev-test-20261130-101500-com1 was denied*non-elevated member of Hyper-V Administrators*SSH*'
-        }
-        It 'Open-TestVmSerial returns $null while the pipe is not there' {
-            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.TimeoutException]::new('The operation has timed out.') }
-            InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } | Should -BeNullOrEmpty
-        }
         It 'refuses to read pipe <_>' -ForEach @('prod-com1', 'setup-dev-test-old-com1', 'setup-dev-test-20261130-101500', 'setup-dev-test-20261130-101500-com2') {
             $pipe = $_
             { Read-TestVmSerial -PipeName $pipe -LogPath $script:Log -Timeout 1 } | Should -Throw '*Refusing*'
@@ -393,6 +385,21 @@ Describe 'TestVm' {
             Should -Invoke -ModuleName TestVm Set-VMDvdDrive -Times 1 -Exactly -ParameterFilter { $ControllerNumber -eq 0 -and $ControllerLocation -eq 1 -and [string]::IsNullOrEmpty($Path) }
             Should -Invoke -ModuleName TestVm Remove-Item -Times 3 -Exactly -ParameterFilter { "$LiteralPath" -like '*seed.iso' }
             Test-Path -LiteralPath $iso | Should -BeFalse
+        }
+    }
+
+    Describe 'Open-TestVmSerial' {
+        It 'Open-TestVmSerial names the cause when access to the pipe is denied' {
+            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.UnauthorizedAccessException]::new('Access to the path is denied.') }
+            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw '*setup-dev-test-20261130-101500-com1 was denied*non-elevated member of Hyper-V Administrators*SSH*'
+        }
+        It 'Open-TestVmSerial returns $null while the pipe is not there' {
+            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.TimeoutException]::new('The operation has timed out.') }
+            InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } | Should -BeNullOrEmpty
+        }
+        It 'Open-TestVmSerial lets any other failure through' {
+            Mock -ModuleName TestVm Connect-TestVmPipe { throw [System.InvalidOperationException]::new('unexpected pipe state') }
+            { InModuleScope TestVm { Open-TestVmSerial -PipeName 'setup-dev-test-20261130-101500-com1' } } | Should -Throw '*unexpected pipe state*'
         }
     }
 
