@@ -104,15 +104,22 @@ It closes two roadmap items at once:
 - Cached as a base `.vhdx` (re-downloaded when `SHA256SUMS` changes). Each run uses a
   **differencing disk** on that base, grown to 64 GB; the guest grows its root
   partition on first boot (cloud-init `growpart`).
-- **Which artifact boots unattended with a NoCloud seed is settled on the machine first
-  (plan Task 1, an operator-run probe).** Candidates in order: (1) the `-azure.vhd.tar.gz`
-  (VHD, extracted with Windows' inbox `tar.exe`, converted with `Convert-VHD`) — risk: the
-  Azure image's cloud-init may be restricted to the Azure datasource and ignore NoCloud,
-  and the seed cannot change that before first boot, so (1) only works if cloud-init
-  still selects NoCloud from the seed; (2) the
-  generic `.img` (qcow2) converted with `qemu-img`, which would add QEMU as a host tool
-  in the `lab` profile. The probe's result and the chosen artifact are recorded in the
-  ADR; the plan does not commit to an artifact before it.
+- **Artifact: the generic `resolute-server-cloudimg-amd64.img`** (QCOW2, UEFI/GPT, boots
+  in a Generation 2 VM), converted to `.vhdx` with `qemu-img convert -O vhdx`. Settled by
+  vendor documentation, so no probe is run (amendment, 2026-11-30): Ubuntu's Azure VHDs
+  ship `/etc/cloud/cloud.cfg.d/90_dpkg.cfg` with `datasource_list: [ Azure ]`; Canonical
+  says they boot on Hyper-V but are not fully functional there, and a single-entry
+  datasource list makes cloud-init ignore a NoCloud seed. Fixing that needs the image's
+  ext4 filesystem edited offline, which Windows cannot do without elevation.
+  (Microsoft, "Prepare Ubuntu Azure Marketplace Image for Azure Local VM Deployment";
+  benmaddison/hyperv-cloud-image.)
+- **`qemu-img`** comes from the QEMU for Windows winget package, added to the `lab`
+  profile (a host tool used only by `test-vm.ps1`; the builder confirms the winget id and
+  that `qemu-img.exe` is reachable after install). `test-vm.ps1` refuses, naming the
+  profile, when `qemu-img` is missing.
+- **The guest's IP** is printed by `runcmd` to the serial console
+  (`setup-dev-test-install: ip=<address>`) rather than read from Hyper-V's KVP integration,
+  which the generic image does not run by default.
 
 ### First boot: the NoCloud seed
 
@@ -186,7 +193,7 @@ touched; nothing else in Hyper-V is read or changed.
 ### Records
 
 - setup-dev-win: ADR-031 "Hyper-V test machine for setup-dev-linux-wsl" (decisions above,
-  the image probe result, trust statement, spec changes); OPERATIONS section (one-time
+  the image decision, trust statement, spec changes); OPERATIONS section (one-time
   prerequisites, running, reading the log, SSH into a kept VM, `-Remove`); TASKS: W6
   redefined and closed when the acceptance passes; the Windows guest and the lab VM as
   open items.
@@ -220,12 +227,12 @@ touched; nothing else in Hyper-V is read or changed.
 - The seed ISO is detached and deleted after first boot (setup-dev-win AGENTS.md:
   user-data deleted after first boot).
 - The guest clones to the production path `~/workspace/setup-dev-linux-wsl`.
-- The Task 1 probe also checks that a non-elevated member of Hyper-V Administrators can
-  read the COM1 named pipe.
+- Whether a non-elevated member of Hyper-V Administrators can read the COM1 named pipe
+  is confirmed in the on-machine acceptance; if not, the log falls back to what the guest
+  wrote over SSH, and the ADR says so.
 
 ## Left to the builder
 
-- The plan's first task is the operator-run image probe; the artifact choice follows it.
 - Exact cloud-config keys, the IMAPI2 ISO code, and the named-pipe reader.
 - Test structure: Pester with Hyper-V cmdlets mocked (setup-dev-win, CI only); shell tests
   with a fake marker and fake bootstrap (setup-dev-linux-wsl).
