@@ -761,13 +761,17 @@ drop-ins beside it, and an HKLM registry policy (the `Settings` value under
 change the effective policy without verify noticing. If the effective policy surprises you, run
 `/status` in `claude`: its `Setting sources` line names the managed source in use.
 
-Effect on existing servers: servers outside the catalogue, servers a plugin brings and every
-URL server outside the catalogue are refused in Claude Code on Windows and in WSL. The
-catalogue's Atlassian entry is the exact URL `https://mcp.atlassian.com/v2/mcp` (ADR-032). Add
-it with `claude mcp add --transport http -s user atlassian https://mcp.atlassian.com/v2/mcp`
-and sign in with `claude mcp login atlassian`. If you had the old `mcp-remote` entry, run
-`claude mcp remove atlassian` first, and delete `%USERPROFILE%\.mcp-auth` once the new login
-works. Nothing here deletes either for you.
+Effect on existing servers: servers a plugin brings, servers outside the catalogue and every
+URL server outside it are refused in Claude Code on Windows and in WSL. The
+catalogue's Atlassian entry is the exact URL `https://mcp.atlassian.com/v2/mcp` (ADR-032).
+If you had the old `mcp-remote` entry, run `claude mcp remove atlassian` first. Then add the
+new one with
+`claude mcp add --transport http -s user atlassian https://mcp.atlassian.com/v2/mcp` and sign
+in with `claude mcp login atlassian`. Once the new login works, delete `%USERPROFILE%\.mcp-auth`
+if nothing else on this machine uses mcp-remote (other clients, such as Claude Desktop or
+Cursor, may keep their sign-ins there). Deleting the files does not revoke the old grant at
+Atlassian: revoke the old mcp-remote authorization under Connected apps in your Atlassian
+account settings. Nothing here deletes either entry for you.
 
 Add a catalogue server: for a command, run `claude mcp add <name> -- <exact command>` with the
 command exactly as the catalogue lists it, arguments in order; for a URL, run
