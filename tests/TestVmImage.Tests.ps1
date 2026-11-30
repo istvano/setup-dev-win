@@ -140,7 +140,7 @@ Describe 'Convert-TestVmImage' {
         $fake = Join-Path $dir 'qemu-img.cmd'
         Set-Content -LiteralPath $fake -Value "@echo %* > `"$log`"" -Encoding ascii
         Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }.GetNewClosure()
-        Convert-TestVmImage -Source 'in.img' -Destination 'out.vhdx'
+        & (Get-Module TestVmImage) { Convert-TestVmImage -Source 'in.img' -Destination 'out.vhdx' }
         (Get-Content -LiteralPath $log -Raw) | Should -Match 'convert -O vhdx -o subformat=dynamic in.img out.vhdx'
     }
 }
