@@ -186,21 +186,29 @@ function Get-McpClaudeConfigPath {
 }
 
 function Read-McpClaudeConfig {
-    # Internal. Claude Code's configuration as a dictionary, or $null when there is none or it
-    # cannot be read (then every server shows as not registered).
+    # Internal. Claude Code's configuration as a dictionary, or $null when there is none. One
+    # that cannot be read, or is not a JSON object, is $null with a warning (list shows every
+    # server as not registered); with -Strict it throws instead, so install fails closed
+    # rather than registering over a file it cannot compare against. PowerShell refuses some
+    # files Claude Code reads (duplicate keys), so this is reachable with a working setup.
     [CmdletBinding()]
-    param()
+    param(
+        [switch]$Strict
+    )
     $path = Get-McpClaudeConfigPath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    $reason = ''
     try {
         $parsed = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($path)) -AsHashtable -NoEnumerate
+        if ($parsed -isnot [System.Collections.IDictionary]) { $reason = 'it is not a JSON object' }
     }
     catch {
-        Write-Warn "Cannot read $path ($($_.Exception.Message)); every server is shown as not registered."
-        return $null
+        $reason = $_.Exception.Message
     }
-    if ($parsed -isnot [System.Collections.IDictionary]) { return $null }
-    return $parsed
+    if (-not $reason) { return $parsed }
+    if ($Strict) { throw "Cannot read $path ($reason)" }
+    Write-Warn "Cannot read $path ($reason); every server is shown as not registered."
+    return $null
 }
 
 function Get-McpRegistrationState {
@@ -364,7 +372,12 @@ function Register-McpServer {
         if (-not (Test-McpInstalledPolicyEntry -Row $row)) { throw "$item is not in the installed policy; $script:ApplyHint" }
         $chosen.Add($row)
     }
-    $config = Read-McpClaudeConfig
+    try {
+        $config = Read-McpClaudeConfig -Strict
+    }
+    catch {
+        throw "Could not compare the registration of $(@($chosen | ForEach-Object Name) -join ', '): $($_.Exception.Message); nothing was registered."
+    }
     foreach ($row in $chosen) {
         $state = Get-McpRegistrationState -Row $row -Config $config
         if ($state -eq 'yes') {

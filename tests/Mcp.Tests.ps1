@@ -229,6 +229,16 @@ Describe 'pwsh -File script\mcp.ps1' {
             $script:Out[-1] | Should-Be "spaced`tuser`tlocal`tnode C:/Users/x/My Projects/s.js`tdiffers"
         }
 
+        It 'warns and shows every server as not registered when Claude Code''s configuration is <Name>' -ForEach @(
+            @{ Name = 'not valid JSON'; Text = '{ not json' }
+            @{ Name = 'a JSON list'; Text = '[]' }
+        ) {
+            Write-TestFile -Path $script:ConfigPath -Text $Text
+            Invoke-Mcp -Command 'list' | Should-Be 0
+            @($script:Out | Where-Object { $_ -like "warn:Cannot read $($script:ConfigPath) (*); every server is shown as not registered." }).Count | Should-Be 1
+            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.86`tno"
+        }
+
         It 'fails, naming why, when the machine-local file is refused' {
             $script:LocalText = $script:Good
             $script:LocalProblems = @('grants write access to Everyone (S-1-1-0); only you, SYSTEM and Administrators may write it')
@@ -281,6 +291,17 @@ Describe 'pwsh -File script\mcp.ps1' {
             Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.1"]}}}'
             Invoke-Mcp -Command 'install' -Argument @('playwright') | Should-Be 0
             Get-CallText | Should-BeCollection @('mcp remove -s user playwright', 'mcp add -s user playwright -- npx -y @playwright/mcp@0.0.86')
+        }
+
+        It 'fails closed, registering nothing, when Claude Code''s configuration is <Name>' -ForEach @(
+            @{ Name = 'not valid JSON'; Text = '{ not json' }
+            @{ Name = 'a JSON list'; Text = '[]' }
+        ) {
+            Install-TestPolicy
+            Write-TestFile -Path $script:ConfigPath -Text $Text
+            Invoke-Mcp -Command 'install' -Argument @('playwright', 'atlassian') | Should-Be 1
+            @($script:Out | Where-Object { $_ -like "warn:Could not compare the registration of playwright, atlassian: Cannot read $($script:ConfigPath) (*); nothing was registered." }).Count | Should-Be 1
+            Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-ClaudeCli
         }
 
         It 'does not call claude when the registration is already equal' {
