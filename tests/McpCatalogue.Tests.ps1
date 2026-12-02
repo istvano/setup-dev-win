@@ -45,10 +45,22 @@ BeforeAll {
         $entry[$Kind] = $Value
         @(Test-McpCatalogue -Entries @($entry))
     }
-    function script:Copy-Catalogue {
+    # A fixture catalogue with fixed pins, in the canonical formatting: repinning the real
+    # catalogue must never break a test.
+    $fixtureLines = @(
+        '['
+        '  { "name": "scoped", "source": "user", "command": ["npx", "-y", "@scope/tool@1.2.3"] },'
+        '  { "name": "pypi", "source": "user", "command": ["uvx", "server-fetch@2026.1.1"] },'
+        '  { "name": "plain", "source": "plugin", "command": ["npx", "tool-mcp@0.4.0"] },'
+        '  { "name": "remote", "source": "connector", "url": "https://mcp.example.com/mcp" }'
+        ']'
+    )
+    $script:FixtureText = ($fixtureLines -join "`n") + "`n"
+    function script:New-FixtureCatalogue {
+        # The fixture in a directory of its own in TestDrive; returns its path.
         $path = Join-Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) 'catalogue.json'
         New-Item -ItemType Directory -Path (Split-Path -Parent $path) | Out-Null
-        Copy-Item -LiteralPath $script:CataloguePath -Destination $path
+        [System.IO.File]::WriteAllText($path, $script:FixtureText)
         $path
     }
 }
@@ -269,13 +281,19 @@ Describe 'Get-McpCatalogueRow' {
         @($script:Rows | ForEach-Object Name) | Should-BeCollection $script:Names
     }
 
-    It 'names the registry, package and version of <Name>' -ForEach @(
-        @{ Name = 'playwright'; Source = 'user'; Entry = 'npx -y @playwright/mcp@0.0.86'; Registry = 'npm'; Package = '@playwright/mcp'; Version = '0.0.86' }
-        @{ Name = 'context7'; Source = 'user'; Entry = 'npx -y @upstash/context7-mcp@4.9.1'; Registry = 'npm'; Package = '@upstash/context7-mcp'; Version = '4.9.1' }
-        @{ Name = 'fetch'; Source = 'user'; Entry = 'uvx mcp-server-fetch@2026.11.27'; Registry = 'pypi'; Package = 'mcp-server-fetch'; Version = '2026.11.27' }
-        @{ Name = 'chrome-devtools'; Source = 'plugin'; Entry = 'npx chrome-devtools-mcp@1.11.0'; Registry = 'npm'; Package = 'chrome-devtools-mcp'; Version = '1.11.0' }
+    It 'names the playwright row as the brief does' {
+        # The brief's literal contract on the real catalogue (Task 1, Step 1).
+        $row = Get-Row -Name 'playwright'
+        @($row.Kind, $row.Registry, $row.Package, $row.Version) | Should-BeCollection @('command', 'npm', '@playwright/mcp', '0.0.86')
+    }
+
+    It 'names the registry, package and version of <Name> (fixture)' -ForEach @(
+        @{ Name = 'scoped'; Source = 'user'; Entry = 'npx -y @scope/tool@1.2.3'; Registry = 'npm'; Package = '@scope/tool'; Version = '1.2.3' }
+        @{ Name = 'pypi'; Source = 'user'; Entry = 'uvx server-fetch@2026.1.1'; Registry = 'pypi'; Package = 'server-fetch'; Version = '2026.1.1' }
+        @{ Name = 'plain'; Source = 'plugin'; Entry = 'npx tool-mcp@0.4.0'; Registry = 'npm'; Package = 'tool-mcp'; Version = '0.4.0' }
     ) {
-        $row = Get-Row -Name $Name
+        $rows = @(Get-McpCatalogueRow -Entries @(Read-McpCatalogue -Path (New-FixtureCatalogue)) -Origin catalogue)
+        $row = @($rows | Where-Object { $_.Name -ceq $Name })[0]
         $row.Source | Should-Be $Source
         $row.Kind | Should-Be 'command'
         $row.Entry | Should-Be $Entry
@@ -304,14 +322,20 @@ Describe 'Get-McpCatalogueRow' {
 
 Describe 'Set-McpCatalogueVersion' {
     BeforeEach {
-        $script:Copy = Copy-Catalogue
+        $script:Copy = New-FixtureCatalogue
         $script:Before = [System.IO.File]::ReadAllText($script:Copy)
     }
 
+    It 'starts from a fixture that is canonical and valid' {
+        $entries = @(Read-McpCatalogue -Path $script:Copy)
+        ((ConvertTo-McpCatalogueText -Entries $entries) -ceq $script:Before) | Should-BeTrue
+        (@(Test-McpCatalogue -Entries $entries) -join '; ') | Should-Be ''
+    }
+
     It 'pins <Name> and changes nothing else' -ForEach @(
-        @{ Name = 'playwright'; Version = '0.0.87'; Old = '"@playwright/mcp@0.0.86"'; New = '"@playwright/mcp@0.0.87"' }
-        @{ Name = 'fetch'; Version = '2026.12.1'; Old = '"mcp-server-fetch@2026.11.27"'; New = '"mcp-server-fetch@2026.12.1"' }
-        @{ Name = 'context7'; Version = '5.0.0-rc.1'; Old = '"@upstash/context7-mcp@4.9.1"'; New = '"@upstash/context7-mcp@5.0.0-rc.1"' }
+        @{ Name = 'scoped'; Version = '2.0.0-rc.1'; Old = '"@scope/tool@1.2.3"'; New = '"@scope/tool@2.0.0-rc.1"' }
+        @{ Name = 'pypi'; Version = '2026.2.1'; Old = '"server-fetch@2026.1.1"'; New = '"server-fetch@2026.2.1"' }
+        @{ Name = 'plain'; Version = '0.5.0'; Old = '"tool-mcp@0.4.0"'; New = '"tool-mcp@0.5.0"' }
     ) {
         Set-McpCatalogueVersion -Path $script:Copy -Name $Name -Version $Version
         $after = [System.IO.File]::ReadAllText($script:Copy)
@@ -323,28 +347,29 @@ Describe 'Set-McpCatalogueVersion' {
 
     It 'refuses the version <_>, and writes nothing' -ForEach @('latest', '1.0 x', '@1', '', 'v1.0', "1.0`n", '1.0@2') {
         $version = $_
-        { Set-McpCatalogueVersion -Path $script:Copy -Name 'playwright' -Version $version } | Should-Throw -ExceptionMessage '*not a concrete version*'
+        { Set-McpCatalogueVersion -Path $script:Copy -Name 'scoped' -Version $version } | Should-Throw -ExceptionMessage '*not a concrete version*'
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
     }
 
     It 'refuses <Name>, and writes nothing' -ForEach @(
-        @{ Name = 'a URL entry'; Server = 'atlassian'; Message = '*has no version to pin*' }
+        @{ Name = 'a URL entry'; Server = 'remote'; Message = '*has no version to pin*' }
         @{ Name = 'an unknown name'; Server = 'nope'; Message = '*nope is not in*' }
-        @{ Name = 'a name in another case'; Server = 'Playwright'; Message = '*is not in*' }
+        @{ Name = 'a name in another case'; Server = 'Scoped'; Message = '*is not in*' }
     ) {
         { Set-McpCatalogueVersion -Path $script:Copy -Name $Server -Version '1.0.0' } | Should-Throw -ExceptionMessage $Message
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
     }
 
     It 'writes nothing under -WhatIf' {
-        Set-McpCatalogueVersion -Path $script:Copy -Name 'playwright' -Version '0.0.99' -WhatIf
+        Set-McpCatalogueVersion -Path $script:Copy -Name 'scoped' -Version '9.9.9' -WhatIf
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
     }
 
     It 'refuses a catalogue that already has problems, and writes nothing' {
-        $broken = $script:Before.Replace('"@playwright/mcp@0.0.86"', '"@playwright/mcp@latest"')
+        $broken = $script:Before.Replace('"@scope/tool@1.2.3"', '"@scope/tool@latest"')
+        $broken | Should-NotBe $script:Before
         [System.IO.File]::WriteAllText($script:Copy, $broken)
-        { Set-McpCatalogueVersion -Path $script:Copy -Name 'fetch' -Version '2026.12.1' } | Should-Throw -ExceptionMessage '*has problems*'
+        { Set-McpCatalogueVersion -Path $script:Copy -Name 'pypi' -Version '2026.2.1' } | Should-Throw -ExceptionMessage '*has problems*'
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $broken) | Should-BeTrue
     }
 }

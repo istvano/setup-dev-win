@@ -115,14 +115,18 @@ function Get-McpEntryMap {
 
 function Get-McpProgramName {
     # Internal. The program a command runs, as the resolver list names it: the last path
-    # component without its extension, so C:\Program Files\nodejs\npx.cmd is npx.
+    # component up to its first dot, so C:\Program Files\nodejs\npx.cmd is npx. Win32 path
+    # normalisation drops trailing dots and spaces from the last component, so npx.cmd. and
+    # 'npx ' launch npx too: they are trimmed first, and again before the first dot.
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Path
     )
-    $leaf = @($Path -split '[\\/]')[-1]
-    return ($leaf -replace '\.[^.]*\z', '')
+    $leaf = @($Path -split '[\\/]')[-1].TrimEnd([char[]]@('.', ' '))
+    $dot = $leaf.IndexOf([char]'.')
+    if ($dot -ge 0) { $leaf = $leaf.Substring(0, $dot) }
+    return $leaf.TrimEnd([char[]]@('.', ' '))
 }
 
 function Test-McpResolver {

@@ -72,6 +72,10 @@ function Get-McpRefusedCase {
         @{ Name = 'an unversioned spec'; Kind = 'command'; Value = @('npx', '-y', 'foo'); Reason = "npx package 'foo' is unpinned" }
         @{ Name = 'an unversioned scoped spec'; Kind = 'command'; Value = @('npx', '-y', '@scope/name'); Reason = "npx package '@scope/name' is unpinned" }
         @{ Name = 'a resolver by its full Windows path, in capitals'; Kind = 'command'; Value = @('C:\Program Files\nodejs\NPX.CMD', '-y', 'foo'); Reason = 'is unpinned' }
+        # Win32 drops trailing dots and spaces from the last path component: these run npx.
+        @{ Name = 'a resolver with a trailing dot'; Kind = 'command'; Value = @('C:\Program Files\nodejs\npx.cmd.', '-y', 'evil'); Reason = "npx package 'evil' is unpinned" }
+        @{ Name = 'a resolver with a trailing space'; Kind = 'command'; Value = @('npx ', '-y', 'evil'); Reason = "npx package 'evil' is unpinned" }
+        @{ Name = 'a resolver with a trailing space and dot'; Kind = 'command'; Value = @('NPX.CMD .', '-y', 'evil'); Reason = "NPX package 'evil' is unpinned" }
         @{ Name = 'a resolver with no package'; Kind = 'command'; Value = @('npx', '-y'); Reason = 'npx invocation names no package' }
         @{ Name = 'a tab in an argument'; Kind = 'command'; Value = @('npx', '-y', "foo@1.0.0`t"); Reason = 'printable' }
         @{ Name = 'an empty argument'; Kind = 'command'; Value = @('server', ''); Reason = 'non-empty list of non-empty strings' }

@@ -16,26 +16,35 @@ BeforeAll {
     function script:Get-FreshPolicy {
         Read-ClaudePolicy -Path $script:Declared
     }
+    # The 19 servers, as URL or command with the package version left out: the versions are
+    # read from mcp/catalogue.json, so repinning a server does not break this file.
+    $script:ExpectedShapes = @(
+        'npx -y @upstash/context7-mcp', 'uvx mcp-server-fetch', 'uvx mcp-server-git',
+        'npx -y @modelcontextprotocol/server-sequential-thinking', 'https://mcp.atlassian.com/v2/mcp',
+        'npx -y slack-mcp-server', 'https://mcp.context7.com/mcp',
+        'https://mcp.context7.com/mcp?client=claude-code-plugin', 'npx chrome-devtools-mcp',
+        'npx -y @playwright/mcp', 'https://api.githubcopilot.com/mcp/', 'https://gmailmcp.googleapis.com/mcp/v1',
+        'https://calendarmcp.googleapis.com/mcp/v1', 'https://drivemcp.googleapis.com/mcp/v1',
+        'https://docsmcp.googleapis.com/mcp/v1', 'https://sheetsmcp.googleapis.com/mcp/v1',
+        'https://slidesmcp.googleapis.com/mcp/v1', 'https://mcp.excalidraw.com/mcp', 'https://api.anthropic.com/v1/pages/mcp')
+    function script:Get-EntryShape {
+        # An entry's URL, or its command with the version after the last '@' of the spec removed.
+        param([Parameter(Mandatory)][hashtable]$Entry)
+        if ($Entry.ContainsKey('serverUrl')) { return $Entry.serverUrl }
+        $command = @($Entry.serverCommand)
+        $command[-1] = $command[-1] -replace '(?<=.)@[^@/]+\z', ''
+        $command -join ' '
+    }
+    $catalogueText = [System.IO.File]::ReadAllText((Join-Path (Join-Path $script:Root 'mcp') 'catalogue.json'))
     $script:ExpectedEntries = @(
-        @{ serverCommand = @('npx', '-y', '@upstash/context7-mcp@4.9.1') },
-        @{ serverCommand = @('uvx', 'mcp-server-fetch@2026.11.27') },
-        @{ serverCommand = @('uvx', 'mcp-server-git@2026.11.27') },
-        @{ serverCommand = @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0') },
-        @{ serverUrl = 'https://mcp.atlassian.com/v2/mcp' },
-        @{ serverCommand = @('npx', '-y', 'slack-mcp-server@1.3.0') },
-        @{ serverUrl = 'https://mcp.context7.com/mcp' },
-        @{ serverUrl = 'https://mcp.context7.com/mcp?client=claude-code-plugin' },
-        @{ serverCommand = @('npx', 'chrome-devtools-mcp@1.11.0') },
-        @{ serverCommand = @('npx', '-y', '@playwright/mcp@0.0.86') },
-        @{ serverUrl = 'https://api.githubcopilot.com/mcp/' },
-        @{ serverUrl = 'https://gmailmcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://calendarmcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://drivemcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://docsmcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://sheetsmcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://slidesmcp.googleapis.com/mcp/v1' },
-        @{ serverUrl = 'https://mcp.excalidraw.com/mcp' },
-        @{ serverUrl = 'https://api.anthropic.com/v1/pages/mcp' }
+        foreach ($server in (ConvertFrom-Json -InputObject $catalogueText -AsHashtable -NoEnumerate)) {
+            if ($server.ContainsKey('url')) {
+                @{ serverUrl = $server['url'] }
+            }
+            else {
+                @{ serverCommand = @($server['command']) }
+            }
+        }
     )
 }
 
@@ -58,6 +67,7 @@ Describe 'the declared policy file' {
         $json = Get-Content -LiteralPath $script:Declared -Raw | ConvertFrom-Json
         $entries = @($json.allowedMcpServers)
         $script:ExpectedEntries.Count | Should-Be 19
+        @($script:ExpectedEntries | ForEach-Object { Get-EntryShape -Entry $_ }) | Should-BeCollection $script:ExpectedShapes
         $entries.Count | Should-Be $script:ExpectedEntries.Count
         for ($i = 0; $i -lt $script:ExpectedEntries.Count; $i++) {
             $key = @($script:ExpectedEntries[$i].Keys)[0]
@@ -336,7 +346,8 @@ Describe 'Get-ClaudePolicyState' {
 
     It 'differs when one pinned version differs' {
         $declared = [System.IO.File]::ReadAllText($script:Declared)
-        $text = $declared.Replace('context7-mcp@4.9.1', 'context7-mcp@4.9.2')
+        $spec = @($script:ExpectedEntries[0].serverCommand)[-1]
+        $text = $declared.Replace("`"$spec`"", "`"${spec}0`"")
         $text | Should-NotBe $declared
         Write-Target -Text $text
         Get-ClaudePolicyState | Should-Be 'differs'
