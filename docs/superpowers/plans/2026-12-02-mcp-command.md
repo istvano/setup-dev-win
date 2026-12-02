@@ -105,6 +105,18 @@ setup-dev-mac.
     requires the sha256 to match and the content to be exactly `{"allowedMcpServers": [...]}`
     with valid one-key entries, then moves it into place; any failure removes `.new`, exit 2.
   - Verify fails, naming them, on any `managed-settings.d\*.json` other than `50-local.json`.
+  - From setup-dev-linux-wsl's final review (2026-12-02): the elevated script receives a
+    sha256 for EVERY file it installs (`-SourceSha256` for the managed file too, computed by
+    the non-elevated side from the bytes it validated), writes each to `<file>.new`, re-reads
+    it and requires the hash before the move, and removes `.new` on every failure path; the
+    entries shown before the UAC prompt are the exact hashed bytes; the elevated script and
+    verify refuse a `%ProgramFiles%\ClaudeCode` or `managed-settings.d` whose ACL grants write,
+    modify or full control to anyone other than SYSTEM, Administrators and TrustedInstaller, and
+    an installed policy file that is a reparse point; test-only overrides (any variable that
+    redirects the policy directory or the Claude config) are ignored by `script\verify.ps1` and
+    `hardening-check.ps1`, while `SETUP_DEV_WIN_MCP_LOCAL` stays honoured as the operator's
+    local-file override (as `AGENT_POLICY_LOCAL` is in setup-dev-linux-wsl); names are matched
+    in full (`\A…\z`), never with a bare `$`.
   - Lessons from the Mac build: tests never touch the real `mcp\` files and use fixed pins in a
     temporary copy; one mockable function per external call; check CI on every pushed head.
 - **Repository rules:** the gate (`pwsh -File script\test.ps1`) runs in CI; LF files; no
