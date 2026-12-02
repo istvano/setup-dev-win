@@ -783,12 +783,13 @@ Describe 'the external calls' {
         Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-Native
     }
 
-    It 'Invoke-McpRegistry is one GET with a timeout' {
-        Mock -ModuleName McpCommand Invoke-RestMethod { $script:Rest = @{ Uri = [string]$PesterBoundParameters['Uri']; TimeoutSec = [int]$PesterBoundParameters['TimeoutSec'] }; [pscustomobject]@{ ok = $true } }
+    It 'Invoke-McpRegistry is one GET with connection and operation timeouts' {
+        Mock -ModuleName McpCommand Invoke-RestMethod { $script:Rest = @{ Uri = [string]$PesterBoundParameters['Uri']; Connect = [int]$PesterBoundParameters['ConnectionTimeoutSeconds']; Operation = [int]$PesterBoundParameters['OperationTimeoutSeconds'] }; [pscustomobject]@{ ok = $true } }
         $answer = InModuleScope McpCommand { Invoke-McpRegistry -Uri 'https://registry.npmjs.org/@playwright/mcp' }
         $answer.ok | Should-BeTrue
         $script:Rest.Uri | Should-Be 'https://registry.npmjs.org/@playwright/mcp'
-        $script:Rest.TimeoutSec | Should-BeGreaterThan 0
+        $script:Rest.Connect | Should-BeGreaterThan 0
+        $script:Rest.Operation | Should-BeGreaterThan 0
     }
 
     It 'never asks a registry about a package name that is not plain' {

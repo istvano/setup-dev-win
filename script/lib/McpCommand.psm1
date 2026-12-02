@@ -305,7 +305,7 @@ function Invoke-McpRegistry {
     param(
         [Parameter(Mandatory)][string]$Uri
     )
-    Invoke-RestMethod -Uri $Uri -Method Get -TimeoutSec 15 -ErrorAction Stop
+    Invoke-RestMethod -Uri $Uri -Method Get -ConnectionTimeoutSeconds 15 -OperationTimeoutSeconds 30 -ErrorAction Stop
 }
 
 function Get-McpLatestRelease {
