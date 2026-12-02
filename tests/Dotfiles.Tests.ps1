@@ -22,8 +22,8 @@ Describe 'Invoke-DotfilesStage PowerToys step' {
         Mock -ModuleName Dotfiles Get-UserEnvironmentVariable { '1' }
         Mock -ModuleName Dotfiles Update-TerminalSettings { 'unchanged' }
         Mock -ModuleName Dotfiles Initialize-PowerToys { $script:Result }
-        Mock -ModuleName Dotfiles Get-ClaudePolicyState { 'matches' }
-        Mock -ModuleName Dotfiles Invoke-ElevatedScript { 0 }
+        Mock -ModuleName Dotfiles Install-ClaudePolicy { 0 }
+        Mock -ModuleName Dotfiles Invoke-ElevatedScript { throw 'unexpected elevation in a test' }
         Mock -ModuleName Dotfiles Write-Ok { }
         Mock -ModuleName Dotfiles Write-Info { $script:Infos.Add($Message) }
         Mock -ModuleName Dotfiles Write-Warn { $script:Warns.Add($Message) }
@@ -64,16 +64,12 @@ Describe 'Invoke-DotfilesStage PowerToys step' {
 }
 
 Describe 'Invoke-DotfilesStage Claude Code policy step' {
+    # The policy logic is Install-ClaudePolicy's (tests\ClaudePolicy.Tests.ps1); the stage calls
+    # it once and turns a failure into a warning that never fails the stage.
     BeforeEach {
         $script:Infos = [System.Collections.Generic.List[string]]::new()
         $script:Warns = [System.Collections.Generic.List[string]]::new()
-        $script:Oks = [System.Collections.Generic.List[string]]::new()
-        $script:State = 'matches'
-        $script:Problems = @()
-        $script:ElevExit = 0
-        $script:Events = [System.Collections.Generic.List[string]]::new()
-        # Get-ClaudePolicyLatestBackup answers from this queue: before the prompt, then after it.
-        $script:Backups = [System.Collections.Generic.Queue[string]]::new()
+        $script:InstallExit = 0
         Mock -ModuleName Dotfiles Test-IsElevated { $false }
         Mock -ModuleName Dotfiles Install-Chezmoi { }
         Mock -ModuleName Dotfiles Invoke-ChezmoiApply { @{ Changed = $false } }
@@ -81,128 +77,42 @@ Describe 'Invoke-DotfilesStage Claude Code policy step' {
         Mock -ModuleName Dotfiles Get-UserEnvironmentVariable { '1' }
         Mock -ModuleName Dotfiles Update-TerminalSettings { 'unchanged' }
         Mock -ModuleName Dotfiles Initialize-PowerToys { 'already-done' }
-        Mock -ModuleName Dotfiles Get-ClaudePolicyDeclaredPath { 'C:\repo\mcp\managed-settings.json' }
-        Mock -ModuleName Dotfiles Read-ClaudePolicy { @{} }
-        Mock -ModuleName Dotfiles Test-ClaudePolicyCatalogue { $script:Problems }
-        Mock -ModuleName Dotfiles Get-ClaudePolicyState { $script:State }
-        Mock -ModuleName Dotfiles Invoke-ElevatedScript { $script:Events.Add('elevate'); $script:ElevExit }
-        Mock -ModuleName Dotfiles Get-ClaudePolicyLatestBackup { if ($script:Backups.Count -gt 0) { $script:Backups.Dequeue() } else { '' } }
-        Mock -ModuleName Dotfiles Write-Ok { $script:Oks.Add($Message); $script:Events.Add("ok:$Message") }
-        Mock -ModuleName Dotfiles Write-Info { $script:Infos.Add($Message); $script:Events.Add("info:$Message") }
-        Mock -ModuleName Dotfiles Write-Warn { $script:Warns.Add($Message); $script:Events.Add("warn:$Message") }
-        $script:ReplaceDiffers = 'The installed Claude Code policy differs and will be replaced; the previous file is kept beside it as managed-settings.json.backup.<UTC stamp>.'
-        $script:ReplaceUnreadable = 'The installed Claude Code policy cannot be read or is not valid JSON (Claude Code may not start or may run without the policy); it will be replaced and the previous file kept beside it as managed-settings.json.backup.<UTC stamp>.'
-        $script:OldBackup = 'C:\Program Files\ClaudeCode\managed-settings.json.backup.20261128T100000000Z'
-        $script:NewBackup = 'C:\Program Files\ClaudeCode\managed-settings.json.backup.20261129T120000123Z'
+        Mock -ModuleName Dotfiles Install-ClaudePolicy { $script:InstallExit }
+        Mock -ModuleName Dotfiles Invoke-ElevatedScript { throw 'unexpected elevation in a test' }
+        Mock -ModuleName Dotfiles Write-Ok { }
+        Mock -ModuleName Dotfiles Write-Info { $script:Infos.Add($Message) }
+        Mock -ModuleName Dotfiles Write-Warn { $script:Warns.Add($Message) }
     }
 
-    It 'warns before the prompt that a <State> policy will be replaced, then names the new backup' -ForEach @(
-        @{ State = 'differs'; Warning = 'differs' }
-        @{ State = 'unreadable'; Warning = 'unreadable' }
-    ) {
-        $script:State = $State
-        $expected = if ($Warning -eq 'differs') { $script:ReplaceDiffers } else { $script:ReplaceUnreadable }
-        $script:Backups.Enqueue($script:OldBackup)
-        $script:Backups.Enqueue($script:NewBackup)
+    It 'calls Install-ClaudePolicy exactly once, without -Resume, and stays quiet when it succeeds' {
         Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        $script:Warns | Should-BeCollection @($expected)
-        $kept = "The previous Claude Code policy is kept as $($script:NewBackup)."
-        @($script:Infos | Where-Object { $_ -eq $kept }).Count | Should-Be 1
-        $warnAt = $script:Events.IndexOf("warn:$expected")
-        $elevateAt = $script:Events.IndexOf('elevate')
-        $keptAt = $script:Events.IndexOf("info:$kept")
-        ($warnAt -ge 0 -and $warnAt -lt $elevateAt) | Should-BeTrue -Because 'the warning comes before the UAC prompt'
-        ($keptAt -gt $elevateAt) | Should-BeTrue -Because 'the backup is named after the elevated script ran'
-    }
-
-    It 'names no backup when the elevated script made none (the newest is the one from before)' {
-        $script:State = 'differs'
-        $script:Backups.Enqueue($script:OldBackup)
-        $script:Backups.Enqueue($script:OldBackup)
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        @($script:Infos | Where-Object { $_ -like 'The previous Claude Code policy is kept as*' }) | Should-BeCollection @()
-        @($script:Oks | Where-Object { $_ -eq 'Claude Code managed policy installed.' }).Count | Should-Be 1
-    }
-
-    It 'names no backup when the elevated script fails' {
-        $script:State = 'differs'
-        $script:ElevExit = 1
-        $script:Backups.Enqueue('')
-        $script:Backups.Enqueue($script:NewBackup)
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        @($script:Infos | Where-Object { $_ -like 'The previous Claude Code policy is kept as*' }) | Should-BeCollection @()
-    }
-
-    It 'neither warns about a replacement nor looks for a backup when the policy is absent' {
-        $script:State = 'absent'
-        $script:Backups.Enqueue($script:NewBackup)
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
+        Should-Invoke -ModuleName Dotfiles -CommandName Install-ClaudePolicy -Times 1 -Exactly -ParameterFilter { -not $Resume }
         $script:Warns | Should-BeCollection @()
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Get-ClaudePolicyLatestBackup
-        @($script:Infos | Where-Object { $_ -like 'The previous Claude Code policy is kept as*' }) | Should-BeCollection @()
-    }
-
-    It 'does not elevate when the policy matches, and says so' {
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript
-        @($script:Oks | Where-Object { $_ -eq 'Claude Code managed policy is up to date.' }).Count | Should-Be 1
-    }
-
-    It 'elevates exactly once with the declared file when the policy differs' {
-        $script:State = 'differs'
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        Should-Invoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript -Times 1 -Exactly -ParameterFilter {
-            $Name -eq 'Set-ClaudePolicy' -and $ArgumentList[0] -eq '-Source' -and $ArgumentList[1] -eq 'C:\repo\mcp\managed-settings.json' -and $ArgumentList.Count -eq 2
-        }
-        @($script:Infos | Where-Object { $_ -eq 'Installing the Claude Code managed policy (approve the UAC prompt).' }).Count | Should-Be 1
-        @($script:Oks | Where-Object { $_ -eq 'Claude Code managed policy installed.' }).Count | Should-Be 1
-    }
-
-    It 'elevates when the policy is absent or unreadable' {
-        foreach ($s in 'absent', 'unreadable') {
-            $script:State = $s
-            Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        }
-        Should-Invoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript -Times 2 -Exactly
     }
 
     It 'warns and stays done when the elevated script fails or is refused' {
-        $script:State = 'absent'
         foreach ($code in 1, 2) {
-            $script:ElevExit = $code
+            $script:InstallExit = $code
             $script:Warns.Clear()
             Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-            @($script:Warns | Where-Object { $_ -like '*Claude Code managed policy*setup.ps1 -Stage dotfiles*elevated.log*' }).Count | Should-Be 1
+            $script:Warns | Should-BeCollection @("Claude Code managed policy was not installed (exit $code); run pwsh -File script\setup.ps1 -Stage dotfiles to retry; the elevated log is %LOCALAPPDATA%\setup-dev-win\elevated.log.")
         }
     }
 
-    It 'warns and stays done when the elevated call throws (UAC declined)' {
-        $script:State = 'absent'
-        Mock -ModuleName Dotfiles Invoke-ElevatedScript { throw 'The operation was canceled by the user.' }
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        @($script:Warns | Where-Object { $_ -like '*Claude Code managed policy*canceled*setup.ps1 -Stage dotfiles*' }).Count | Should-Be 1
+    It 'warns and stays done when Install-ClaudePolicy throws (UAC declined, invalid declared file)' {
+        foreach ($message in 'The operation was canceled by the user.', 'mcp\managed-settings.json is invalid (entry 2 has no version; entry 4 uses serverName).') {
+            Mock -ModuleName Dotfiles Install-ClaudePolicy ({ throw $message }.GetNewClosure())
+            $script:Warns.Clear()
+            Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
+            $script:Warns | Should-BeCollection @("Claude Code managed policy was not installed: $message; run pwsh -File script\setup.ps1 -Stage dotfiles to retry; the elevated log is %LOCALAPPDATA%\setup-dev-win\elevated.log.")
+        }
     }
 
-    It 'warns and stays done when the state check throws (broken declared file)' {
-        Mock -ModuleName Dotfiles Get-ClaudePolicyState { throw 'declared file is broken' }
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript
-        @($script:Warns | Where-Object { $_ -like '*Claude Code managed policy*declared file is broken*' }).Count | Should-Be 1
-    }
-
-    It 'does not elevate when the declared catalogue has problems, and names them' {
-        $script:State = 'differs'
-        $script:Problems = @('entry 2 has no version', 'entry 4 uses serverName')
-        Invoke-DotfilesStage -Context (New-Ctx) | Should-Be 'done'
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript
-        @($script:Warns | Where-Object { $_ -like '*Claude Code managed policy*entry 2 has no version*entry 4 uses serverName*' }).Count | Should-Be 1
-    }
-
-    It 'in -Plan prints one Info line and calls nothing' {
-        $script:State = 'differs'
+    It 'in -Plan prints one Info line naming the drop-in and calls nothing' {
         Invoke-DotfilesStage -Context (New-Ctx) -Plan | Should-Be 'done'
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Invoke-ElevatedScript
-        Should-NotInvoke -ModuleName Dotfiles -CommandName Get-ClaudePolicyState
-        @($script:Infos | Where-Object { $_ -like 'Would install the Claude Code managed policy*' }).Count | Should-Be 1
+        Should-NotInvoke -ModuleName Dotfiles -CommandName Install-ClaudePolicy
+        $plan = @($script:Infos | Where-Object { $_ -like 'Would install the Claude Code managed policy*' })
+        $plan.Count | Should-Be 1
+        $plan[0] | Should-BeLikeString '*mcp-local.json*managed-settings.d\50-local.json*'
     }
 }

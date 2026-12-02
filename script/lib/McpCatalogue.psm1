@@ -396,10 +396,23 @@ function Get-McpEntryProblem {
 }
 
 function ConvertFrom-McpCatalogueJson {
-    # Internal. Parses catalogue text into entries. Keys are read case-sensitively (a
-    # hashtable), dates are left as strings, and each object becomes a [pscustomobject] with
-    # its keys in file order; anything else in the list is passed through for the validator
-    # to name. Throws when the text is empty, not JSON, or not a JSON list.
+    <#
+    .SYNOPSIS
+        Parses catalogue text into its entries.
+    .DESCRIPTION
+        Keys are read case-sensitively (a hashtable), dates are left as strings, and each
+        object becomes a [pscustomobject] with its keys in file order; anything else in the
+        list is passed through for the validator to name. Read-McpCatalogue reads a file with
+        it; the machine-local file is read once and its text parsed here, so the bytes that
+        are checked are the bytes that are rendered.
+    .PARAMETER Text
+        The catalogue text.
+    .PARAMETER Label
+        The source, for messages (a path).
+    .OUTPUTS
+        [pscustomobject] One per entry. Throws when the text is empty, not JSON, or not a JSON
+        list.
+    #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -725,4 +738,4 @@ function Set-McpCatalogueVersion {
     }
 }
 
-Export-ModuleMember -Function Read-McpCatalogue, Test-McpCatalogue, Get-McpUrlProblem, Get-McpCommandProblem, ConvertTo-McpPolicyText, ConvertTo-McpDropInText, ConvertTo-McpCatalogueText, Get-McpCatalogueRow, Set-McpCatalogueVersion
+Export-ModuleMember -Function Read-McpCatalogue, ConvertFrom-McpCatalogueJson, Test-McpCatalogue, Get-McpUrlProblem, Get-McpCommandProblem, ConvertTo-McpPolicyText, ConvertTo-McpDropInText, ConvertTo-McpCatalogueText, Get-McpCatalogueRow, Set-McpCatalogueVersion

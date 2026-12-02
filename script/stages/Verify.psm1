@@ -143,15 +143,50 @@ function Invoke-VerifyChecks {
                 }
             }))
 
-    # 4d. The Claude Code managed policy is installed and equals the declared file (ADR-030).
+    # 4d. The Claude Code managed policy is installed and equals the declared file (ADR-030), is
+    # not suspended, and sits in a directory only SYSTEM, Administrators and TrustedInstaller
+    # may write, as plain files.
     $results.Add((Invoke-VerifyCheck -Name 'Claude Code managed policy' -Check {
                 $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
-                switch (Get-ClaudePolicyState) {
-                    'absent' { "not installed; run $hint" }
-                    'differs' { "differs from mcp\managed-settings.json; run $hint" }
-                    'unreadable' { "cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint" }
-                    default { '' }
+                $state = Get-ClaudePolicyState
+                if ($state -eq 'suspended') { return (Get-ClaudePolicySuspendedMessage -Since (Get-ClaudePolicySuspendedSince)) }
+                $problems = [System.Collections.Generic.List[string]]::new()
+                switch ($state) {
+                    'absent' { $problems.Add("not installed; run $hint") }
+                    'differs' { $problems.Add("differs from mcp\managed-settings.json; run $hint") }
+                    'unreadable' { $problems.Add("cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint") }
+                    default { }
                 }
+                foreach ($problem in @(Get-ClaudePolicyIntegrityProblem)) { $problems.Add("$problem.") }
+                $problems -join ' '
+            }))
+
+    # 4e. The machine-local drop-in equals the render of the local file (or is absent when no
+    # local file declares servers), and no other drop-in widens the policy.
+    $results.Add((Invoke-VerifyCheck -Name 'Claude Code MCP drop-in' -Check {
+                $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
+                $problems = [System.Collections.Generic.List[string]]::new()
+                # While suspended the drop-in was moved with the policy; the check above fails.
+                if (-not (Test-ClaudePolicySuspended)) {
+                    $local = Read-ClaudePolicyLocal
+                    $installed = Get-ClaudePolicyDropInTargetPath
+                    if (@($local.Problems).Count -gt 0) {
+                        $problems.Add("the machine-local MCP file $($local.Path) is refused ($(@($local.Problems) -join '; ')); fix it, then run $hint")
+                    }
+                    else {
+                        switch (Get-ClaudePolicyDropInState -Expected $local.DropInText) {
+                            'absent' { if ($local.DropInText) { $problems.Add("$installed is not installed ($($local.Path) declares machine-local servers); run $hint") } }
+                            'differs' { $problems.Add("$installed differs from the render of $($local.Path); run $hint") }
+                            'stale' { $problems.Add("$installed is installed but no local file declares it ($($local.Path)); run $hint") }
+                            default { }
+                        }
+                    }
+                }
+                $others = @(Get-ClaudePolicyOtherDropIn)
+                if ($others.Count -gt 0) {
+                    $problems.Add("unexpected drop-ins in $(Split-Path -Parent (Get-ClaudePolicyDropInTargetPath)): $($others -join ', '); each can widen the allowlist, so review and remove them.")
+                }
+                $problems -join ' '
             }))
 
     # 5. dev is registered, under the root, WSL 2, and starts as the right user.
@@ -256,7 +291,7 @@ function Invoke-VerifyStage {
         [switch]$Plan
     )
     if ($Plan) {
-        Write-Info 'Would check: OS build, features, WSL version, chezmoi drift, Terminal settings, PowerShell telemetry opt-out, installed apps, the dev distro, the Linux verify (read-only).'
+        Write-Info 'Would check: OS build, features, WSL version, chezmoi drift, Terminal settings, PowerShell telemetry opt-out, the Claude Code MCP policy and drop-in, installed apps, the dev distro, the Linux verify (read-only).'
         return 'done'
     }
     $results = @(Invoke-VerifyChecks -Context $Context)
