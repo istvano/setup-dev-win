@@ -774,7 +774,9 @@ them for a six-line list). Not done: Claude Code itself is not installed here, o
 
 ## ADR-031: Hyper-V test machine for setup-dev-linux-wsl
 
-Status: accepted, 2026-11-30; operator decisions. Design:
+Status: accepted, 2026-11-30; operator decisions. Hardware acceptance passed 2026-12-02 (Windows
+11 Pro, build 26300), after four first-run defects were fixed (#16 member SID, #17 image name,
+#18 key ACL without SeSecurityPrivilege, #19 non-sparse base). Design:
 `docs/superpowers/specs/2026-11-30-test-vm-design.md` (also committed in setup-dev-linux-wsl).
 Amends spec sections 6.11, 6.12 and 7.10 and the W6 row. The Linux counterpart is
 setup-dev-linux-wsl PR #20 (`script/test-install`, its ADR-021).

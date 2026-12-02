@@ -665,7 +665,9 @@ Reading `<VmRoot>\logs\`: `<vm-name>.log` is the guest's serial console. Look fo
 `PASS`, `FAIL (<step>)` (a test-install step, or `clone` or `launch` from the guest), `FAIL
 (powered off)`, `FAIL (timed out)`, `FAIL (serial access denied)`, `FAIL (error)` or `FAIL
 (interrupted)`. The host's own lines
-start `setup-dev-test-vm:`. The guest also keeps `/home/tester/test-install.log`.
+start `setup-dev-test-vm:`. The guest also keeps `/home/tester/test-install.log`, but after a
+FAIL it can be empty: the VM is turned off before the guest flushes it. The serial log is
+complete.
 
 A FAIL or timeout leaves the VM turned off and kept. Its log ends with the SSH command, for
 example `ssh -i "<VmRoot>\logs\setup-dev-test-<yyyyMMdd-HHmmss>" tester@<ip>`; run
@@ -700,14 +702,16 @@ On the machine, in order (design, "Acceptance"):
 5. The log of a PASS shows the smoke step's cluster `Ready` and the HTTP fetch, and, on a
    boot where the Default Switch landed in 172.30.x.x, the subnet override note.
 
-Still unproven (CI mocks Hyper-V): a non-elevated Hyper-V Administrators member opening the COM1
-named pipe (else the run ends `FAIL (serial access denied)`, exit 1, with the VM left running
-and the guest log read over SSH); IMAPI2
-instantiating in packaged pwsh (else the ISO step runs under Windows PowerShell 5.1); the Hyper-V
-Administrators group existing before the restart; real timings (download, convert, boot, the
-60 s IP wait); the guest IP after `Start-VM` of a kept VM may differ from the logged one
-(`Get-NetNeighbor -LinkLayerAddress <mac>` or `<vm-name>.mshome.net` should find it); the
-serial console at 115200 baud keeping up with the install's output; a Ctrl+C exit code; the log tail lost on a hard turn-off (the serial log has it).
+Proven on hardware, 2026-12-02 (Windows 11 Pro 26300, non-elevated, no prompt or window): the
+COM1 pipe opens for a Hyper-V Administrators member; the seed ISO builds; the guest reports an IP
+within the 60 s wait; the serial console at 115200 baud kept up (about 3,000 lines); a kept VM
+started again is reachable as `tester@<vm-name>.mshome.net`; a second run reuses the cached base.
+With the base cached, a run from start to `PASS` took about 5 minutes 20 seconds. The first run
+writes the non-sparse base once (2.5 GB). Seen: the guest's own log lost on the hard turn-off after
+a FAIL (the serial log has it; TASKS).
+
+Still unproven: the Ctrl+C exit code; the subnet override note (needs a boot where the Default
+Switch lands in 172.30.x.x).
 
 ## Running the gate
 
