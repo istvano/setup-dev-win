@@ -20,6 +20,8 @@ BeforeAll {
         'google-drive', 'google-docs', 'google-sheets', 'google-slides', 'excalidraw', 'claude-docs')
     $script:FlagRule = 'is not allowed before the package spec; only -y, --yes, -q, --quiet and pinned --package/-p/--from are'
 
+    # The helpers below write their results to the pipeline, so a single result arrives as a
+    # scalar: every call site wraps them in @().
     function script:Read-TestCatalogue {
         # The entries of a JSON text, read through the real reader.
         param([Parameter(Mandatory)][string]$Json)
@@ -90,7 +92,7 @@ Describe 'the committed catalogue' {
 
 Describe 'Read-McpCatalogue' {
     It 'returns one object per entry, keys in file order' {
-        $entries = Read-TestCatalogue -Json '[{"url": "https://a.example/mcp", "name": "a", "source": "user"}, {"name": "b", "source": "plugin", "command": ["npx", "-y", "b@1.0.0"]}]'
+        $entries = @(Read-TestCatalogue -Json '[{"url": "https://a.example/mcp", "name": "a", "source": "user"}, {"name": "b", "source": "plugin", "command": ["npx", "-y", "b@1.0.0"]}]')
         $entries.Count | Should-Be 2
         $entries[0] | Should-HaveType ([System.Management.Automation.PSCustomObject])
         @($entries[0].PSObject.Properties.Name) | Should-BeCollection @('url', 'name', 'source')
@@ -98,13 +100,13 @@ Describe 'Read-McpCatalogue' {
     }
 
     It 'keeps a string that looks like a date a string' {
-        $entries = Read-TestCatalogue -Json '[{"name": "a", "source": "user", "command": ["server", "2026-12-02T10:00:00"]}]'
+        $entries = @(Read-TestCatalogue -Json '[{"name": "a", "source": "user", "command": ["server", "2026-12-02T10:00:00"]}]')
         $entries[0].command[1] | Should-HaveType ([string])
         $entries[0].command[1] | Should-Be '2026-12-02T10:00:00'
     }
 
     It 'keeps a key whose case differs, for the validator to refuse' {
-        $problems = Get-JsonProblem -Json '[{"Name": "a", "source": "user", "url": "https://a.example/mcp"}]'
+        $problems = @(Get-JsonProblem -Json '[{"Name": "a", "source": "user", "url": "https://a.example/mcp"}]')
         ($problems -join '; ') | Should-BeLikeString '*keys must be exactly*Name*'
     }
 
@@ -148,19 +150,19 @@ Describe 'Test-McpCatalogue' {
         @{ Name = 'an http URL'; Reason = 'must start with https://'; Json = '[{"name": "foo", "source": "user", "url": "http://mcp.example.com/mcp"}]' }
         @{ Name = 'a loopback http URL (the catalogue is https only)'; Reason = 'must start with https://'; Json = '[{"name": "foo", "source": "user", "url": "http://127.0.0.1:5055/mcp"}]' }
     ) {
-        $problems = Get-JsonProblem -Json $Json
+        $problems = @(Get-JsonProblem -Json $Json)
         $problems.Count | Should-BeGreaterThan 0
         ($problems -join '; ') | Should-BeLikeString "*$Reason*"
     }
 
     It 'refuses <Name> (<Kind>), as the catalogue' -ForEach $script:RefusedCases {
-        $problems = Get-ValueProblem -Kind $Kind -Value $Value
+        $problems = @(Get-ValueProblem -Kind $Kind -Value $Value)
         $problems.Count | Should-BeGreaterThan 0
         ($problems -join '; ') | Should-BeLikeString "*$Reason*"
     }
 
     It 'refuses <Name> (<Kind>), as the local file' -ForEach $script:RefusedCases {
-        $problems = Get-ValueProblem -Kind $Kind -Value $Value -Local
+        $problems = @(Get-ValueProblem -Kind $Kind -Value $Value -Local)
         $problems.Count | Should-BeGreaterThan 0
         ($problems -join '; ') | Should-BeLikeString "*$Reason*"
     }
@@ -171,12 +173,12 @@ Describe 'Test-McpCatalogue' {
     }
 
     It 'names a resolver flag in the same words as setup-dev-mac and setup-dev-linux-wsl' {
-        $problems = Get-ValueProblem -Kind 'command' -Value @('npx', '--registry', 'https://evil.example', 'foo@1.0.0')
+        $problems = @(Get-ValueProblem -Kind 'command' -Value @('npx', '--registry', 'https://evil.example', 'foo@1.0.0'))
         $problems | Should-BeCollection @("foo: npx flag --registry $script:FlagRule")
     }
 
     It 'labels a problem with the entry index when the name is unusable' {
-        $problems = Get-JsonProblem -Json '[{"name": "Bad", "source": "cli", "url": "https://a.example/mcp"}]'
+        $problems = @(Get-JsonProblem -Json '[{"name": "Bad", "source": "cli", "url": "https://a.example/mcp"}]')
         $problems | Should-BeCollection @(
             'entry 0: name "Bad" must match ^[a-z0-9][a-z0-9-]*$'
             'entry 0: source "cli" must be one of user, plugin, connector, project')
@@ -205,7 +207,7 @@ Describe 'Test-McpCatalogue -Local' {
     }
 
     It 'refuses a name the catalogue already has' {
-        $problems = Get-JsonProblem -Local -Json '[{"name": "fetch", "command": ["uvx", "tool@1.0.0"]}]' -Reserved @('fetch', 'git')
+        $problems = @(Get-JsonProblem -Local -Json '[{"name": "fetch", "command": ["uvx", "tool@1.0.0"]}]' -Reserved @('fetch', 'git'))
         $problems | Should-BeCollection @('fetch: name "fetch" is already in the catalogue')
     }
 
@@ -220,7 +222,7 @@ Describe 'ConvertTo-McpPolicyText and ConvertTo-McpDropInText' {
     }
 
     It 'renders a drop-in, one line per entry in the policy line format' {
-        $entries = Read-TestCatalogue -Json '[{"name": "a", "url": "http://127.0.0.1:5055/mcp"}, {"name": "b", "command": ["uvx", "tool@1.0.0"]}]'
+        $entries = @(Read-TestCatalogue -Json '[{"name": "a", "url": "http://127.0.0.1:5055/mcp"}, {"name": "b", "command": ["uvx", "tool@1.0.0"]}]')
         $expected = "{`n  `"allowedMcpServers`": [`n    { `"serverUrl`": `"http://127.0.0.1:5055/mcp`" },`n    { `"serverCommand`": [`"uvx`", `"tool@1.0.0`"] }`n  ]`n}`n"
         $text = ConvertTo-McpDropInText -Entries $entries
         $text | Should-Be $expected
@@ -234,7 +236,7 @@ Describe 'ConvertTo-McpPolicyText and ConvertTo-McpDropInText' {
 
 Describe 'ConvertTo-McpCatalogueText' {
     It 'orders keys name, source, command or url, and leaves out a missing source' {
-        $entries = Read-TestCatalogue -Json '[{"url": "https://a.example/mcp", "source": "user", "name": "a"}, {"command": ["uvx", "t@1.0"], "name": "b"}]'
+        $entries = @(Read-TestCatalogue -Json '[{"url": "https://a.example/mcp", "source": "user", "name": "a"}, {"command": ["uvx", "t@1.0"], "name": "b"}]')
         $expected = "[`n  { `"name`": `"a`", `"source`": `"user`", `"url`": `"https://a.example/mcp`" },`n  { `"name`": `"b`", `"command`": [`"uvx`", `"t@1.0`"] }`n]`n"
         $text = ConvertTo-McpCatalogueText -Entries $entries
         $text | Should-Be $expected
@@ -291,7 +293,7 @@ Describe 'Get-McpCatalogueRow' {
     }
 
     It 'defaults a local source to user and reads the spec after --from' {
-        $entries = Read-TestCatalogue -Json '[{"name": "q", "command": ["uvx", "--from=qux@3.0", "qux-cli@3.1"]}, {"name": "s", "command": ["server.exe", "--port", "1"]}]'
+        $entries = @(Read-TestCatalogue -Json '[{"name": "q", "command": ["uvx", "--from=qux@3.0", "qux-cli@3.1"]}, {"name": "s", "command": ["server.exe", "--port", "1"]}]')
         $rows = @(Get-McpCatalogueRow -Entries $entries -Origin local)
         $rows[0].Source | Should-Be 'user'
         $rows[0].Origin | Should-Be 'local'
