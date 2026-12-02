@@ -955,7 +955,12 @@ operator registers it; `mcp install` can), `plugin` (a Claude Code plugin brings
 follows the plugin), `connector` (claude.ai brings it, never installed or repinned, always a URL)
 and `project` (a project's `.mcp.json` brings it; skipped like `plugin`). `mcp\managed-settings.json`
 is the render, still committed: the Mac's file plus `"wslInheritsWindowsSettings": true`, and
-`tests\McpCatalogue.Tests.ps1` fails when the committed file differs from the render. Canva and
+`tests\McpCatalogue.Tests.ps1` fails when the committed file differs from the render. The install
+path refuses the same drift: `Install-ClaudePolicy` (`policy apply`, `resume` and the dotfiles
+stage) throws before any elevation when `mcp\managed-settings.json` is not byte for byte the render
+of `mcp\catalogue.json` (`Get-McpRenderProblem`, the check `repin` also runs). Entry rules alone
+would let an entry added to the render but not the catalogue be installed as administrator and
+never listed; setup-dev-mac refuses that at apply time too. Canva and
 CodeRabbit are not allowed, by operator decision. The ADR-032 Atlassian URL is unchanged.
 
 Machine-local servers. `%USERPROFILE%\.config\setup-dev-win\mcp-local.json` is a JSON array in
@@ -977,7 +982,8 @@ drop-in (on resume, against the suspended copy) and `These entries widen the all
 machine.` The non-elevated side passes a sha256 for every file it installs. The elevated script
 writes `<file>.new`, re-reads it, requires the hash (and for the drop-in, exactly
 `{"allowedMcpServers": [...]}` with valid one-key entries), then moves it into place. Any failure
-removes `.new` and exits 2. `-DropInSource` must be exactly
+removes `.new`: a refusal (refused input, a hash or a check that fails) exits 2, and a failed
+step (a write, copy or move that throws) exits 1. `-DropInSource` must be exactly
 `%LOCALAPPDATA%\setup-dev-win\50-local.json`.
 
 Suspend and resume. `pwsh -File script\mcp.ps1 policy suspend` moves the managed file and the
@@ -997,9 +1003,11 @@ modify or full control to anyone but SYSTEM, Administrators and TrustedInstaller
 installed policy file that is a reparse point. Verify also fails, naming them, on any
 `managed-settings.d\*.json` other than `50-local.json`, which could widen the allowlist or turn
 `allowManagedMcpServersOnly` off. This replaces ADR-030's note that verify checks only
-`managed-settings.json`. Test-only overrides that redirect the policy directory or the Claude
-config are ignored by `verify.ps1` and `hardening-check.ps1`; `SETUP_DEV_WIN_MCP_LOCAL` stays
-honoured because it is the operator's.
+`managed-settings.json`. No variable redirects the policy directory: it comes from
+`%ProgramFiles%`, and tests mock the path functions instead. The one Claude config override,
+`SETUP_DEV_WIN_CLAUDE_CONFIG`, is read only by `mcp list` and `mcp install`; `verify.ps1` and
+`hardening-check.ps1` never read the Claude config. `SETUP_DEV_WIN_MCP_LOCAL` is honoured
+everywhere because it is the operator's.
 
 The command. `pwsh -File script\mcp.ps1 list | versions | repin | install | policy`, logic in
 `script\lib\McpCommand.psm1`, catalogue rules in `script\lib\McpCatalogue.psm1`, install and state
@@ -1013,6 +1021,32 @@ Where the validator is stricter than the Mac's, because Windows differs: a progr
 compared after trailing dots and spaces are trimmed (Win32 drops them, so `npx.cmd.` and `npx `
 launch npx), and without case; URLs are parsed with `[System.Uri]` as well as checked as written, and a URL
 the two read differently is refused; names are matched in full, never with a bare `$`.
+
+Pinning cannot be routed around (final review, 2026-12-02). Each rule is in
+`Get-McpCommandProblem` and `Get-McpUrlProblem` and in the elevated script's copy, with shared
+cases in `tests\McpCases.ps1`, and none of the 19 catalogue entries is affected:
+
+- A shell is refused as the program: `cmd`, `powershell`, `pwsh`, `sh`, `bash` and `zsh`, after
+  the same name normalisation (path, case, trailing dots and spaces, extension). A shell runs a
+  string the policy cannot check, so `cmd /c npx pkg` would run `pkg` unpinned. There is no
+  `cmd /c` exception; if native-Windows Claude Code turns out to need one for `npx`, a follow-up
+  allows exactly `cmd /c <validated command>` (`TASKS.md`).
+- Two-word resolvers are resolvers: `npm exec`, `npm exe` (npm's abbreviation), `npm x`,
+  `pnpm dlx`, `yarn dlx`, `bun x`, `uv tool run`, `uv tool uvx` and `pipx run`. The flag-and-spec
+  rules apply after the subcommand, and a flag before the subcommand is refused, because
+  `uv tool --offline run pkg` still runs `pkg`. So `uv --directory DIR run server.py` must be
+  written `uv run --directory DIR server.py`.
+- `${` is refused in every command argument, the program included, and in every URL. Claude
+  Code expands `${VAR}` and `${VAR:-default}` in `serverCommand` and `serverUrl` entries before
+  it matches them (managed-mcp documentation, read 2026-12-02), so what is enforced would depend
+  on the environment Claude Code starts in.
+- An npm-registry resolver (`npx`, `bunx`, `pnpm`, `dlx`, `npm exec`, `yarn dlx`, `bun x`) needs a
+  full `x.y.z` version, optionally with a prerelease or build suffix, in the package spec and in
+  `--package`/`-p`: npm reads `pkg@1`, `pkg@1.2` and `pkg@1.x` as ranges. `uvx`, `uv tool run`
+  and `pipx run` keep the concrete-version rule, since uv reads `@1` as `==1`.
+
+setup-dev-mac and setup-dev-linux-wsl carry the same gap; porting these rules there is a
+follow-up and does not change the shared catalogue.
 Wording differs from the Mac in two places: `policy verify` prints verify.ps1's two lines, `OK|FAIL
 Claude Code managed policy` and `Claude Code MCP drop-in` (one implementation,
 `Get-ClaudePolicyManagedProblem` and `Get-ClaudePolicyDropInProblem`), and a failed `repin` prints

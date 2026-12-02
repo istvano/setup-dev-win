@@ -36,7 +36,7 @@ the default (ADR-015).
 | preflight | edition, build, data volume, Documents not redirected, virtualization, Kernel DMA state | none |
 | features | enable `VirtualMachinePlatform` (Hyper-V only with `lab` on Pro, refused on Home); state read via CIM | one UAC prompt from this repo (`script/elevated/`); `wsl --install`/`--update` raise their own |
 | apps | install the missing packages of the selected profiles with winget, the per-user Nerd Font and the Windows-side VS Code extensions of `vscode/extensions.list` (ADR-020, ADR-021, ADR-022, ADR-025); adopts apps already installed; runs on every pass | none from this repository; installers raise their own UAC prompts; never elevates, and the runner refuses an elevated run |
-| dotfiles | latest chezmoi when none is present, apply `.wslconfig` and the PowerShell profile (a differing file is backed up first), offer `wsl --shutdown`, set `POWERSHELL_TELEMETRY_OPTOUT=1`, merge the declared Windows Terminal settings (ADR-024), install the Claude Code managed policy `mcp\managed-settings.json` as `C:\Program Files\ClaudeCode\managed-settings.json` when it is absent or differs (a different file is backed up first; ADR-030); runs on every pass | refuses to run elevated; raises one UAC prompt, from this repository (`script/elevated/Set-ClaudePolicy.ps1`), only when the Claude Code policy is absent or differs |
+| dotfiles | latest chezmoi when none is present, apply `.wslconfig` and the PowerShell profile (a differing file is backed up first), offer `wsl --shutdown`, set `POWERSHELL_TELEMETRY_OPTOUT=1`, merge the declared Windows Terminal settings (ADR-024), install the Claude Code managed policy through `Install-ClaudePolicy`: `mcp\managed-settings.json`, which must be the render of `mcp\catalogue.json`, as `C:\Program Files\ClaudeCode\managed-settings.json`, and the machine-local servers as the drop-in `managed-settings.d\50-local.json`, each when absent or different (a different file is backed up first), ending any suspension (ADR-030, ADR-033); runs on every pass | refuses to run elevated; raises one UAC prompt, from this repository (`script/elevated/Set-ClaudePolicy.ps1`), only when the policy or the drop-in is absent or differs |
 | (test machine) | `script/test-vm.ps1`, not a stage: a throwaway Hyper-V Ubuntu VM that runs setup-dev-linux-wsl's `test-install`; `lab` adds Hyper-V Administrators (features stage) and QEMU (apps stage) so it never elevates (ADR-031) | none per run |
 | wsl | image resolved from Microsoft's manifest, cached in `<root>\cache`, SHA256-verified; install `dev`, default user, password, handoff to the Linux repo | none |
 | verify | read-only checks, always run (see OPERATIONS), including the Apps check and an informational drift line | none |
@@ -58,8 +58,9 @@ features stage prints after a failure (ADR-010). With the MSIX PowerShell these 
 
 UAC prompts on a first run, by source: the Git installer (README step 2, before this
 repository runs); app installers that need admin, through winget (the apps stage never
-elevates); `Set-ClaudePolicy.ps1` (writes the Claude Code managed policy, ADR-030, only
-when it differs) and `Enable-Features.ps1` (the two elevations this repository performs,
+elevates); `Set-ClaudePolicy.ps1` (writes the Claude Code managed policy and the
+machine-local drop-in, ADR-030 and ADR-033, only when one differs; `script/mcp.ps1 policy
+apply|resume|suspend` starts it too) and `Enable-Features.ps1` (the two elevations this repository performs,
 through `script/elevated/`; the second enables features with the native `dism.exe`, not
 the DISM cmdlets that fail in MSIX pwsh, ADR-017, and in the same elevated run installs
 and updates the WSL package with `wsl.exe`, which no longer elevates itself, ADR-018; with `lab` it also adds the user to Hyper-V Administrators, S-1-5-32-578, given as one user account's SID, `S-1-5-21-...` or Entra ID `S-1-12-1-...`, and nothing else). The PowerShell install is the per-user MSIX package and
@@ -77,6 +78,16 @@ swap, networkingMode=nat, localhostForwarding, firewall, telemetry=false; `[gene
 distributionInstallPath; `[experimental]` sparseVhd, autoMemoryReclaim. A key in the wrong
 section is silently ignored by WSL, so the tests assert each key's section.
 
+`script/mcp.ps1` is the MCP command (ADR-033): `list`, `install`, `versions`, `repin` and
+`policy apply|verify|diff|suspend|resume`, the same words and output as setup-dev-mac's
+`script/mcp`. Its logic is `script/lib/McpCommand.psm1`; the catalogue rules, the renders and
+the render check are `script/lib/McpCatalogue.psm1`, the one implementation of the entry rules;
+install, state and integrity are `script/lib/ClaudePolicy.psm1`, whose `Install-ClaudePolicy`
+the dotfiles stage shares. It refuses to run elevated: `policy apply`, `resume` and `suspend`
+raise the one UAC prompt through `script/elevated/Set-ClaudePolicy.ps1`, which carries its own
+copy of the rules and re-checks the hash of every file it installs. Every external call (the
+`claude` CLI, the npm and PyPI registries, UAC) goes through one mockable function.
+
 `script/verify.ps1` and the verify stage share `Invoke-VerifyChecks`
 (`script/stages/Verify.psm1`); the script (`Invoke-VerifyCommand`) adds no runner, reads
 the kept choices when its flags are absent and writes nothing.
@@ -92,7 +103,9 @@ territory (spec 5.1).
 | Windows optional features, WSL install/update, Hyper-V | win |
 | `%UserProfile%\.wslconfig` | win |
 | Downloading, verifying and installing the distro; cloud-init user-data; distro name and location | win |
-| `C:\Program Files\ClaudeCode\managed-settings.json` (Windows-side policy for WSL to inherit) | win |
+| `C:\Program Files\ClaudeCode\managed-settings.json` (Windows-side policy for WSL to inherit, the render of `mcp\catalogue.json`), `managed-settings.d\50-local.json` (the machine-local drop-in) and `suspended\` (both, moved aside by `policy suspend`) | win |
+| `%LOCALAPPDATA%\setup-dev-win\50-local.json` (the drop-in rendered for the elevated script, removed after each run) | win |
+| `%USERPROFILE%\.config\setup-dev-win\mcp-local.json` (machine-local MCP servers, untracked; ADR-033) | operator |
 | Windows-side VS Code extensions (`vscode/extensions.list`); VS Code and Zed `settings.json` are the operator's (ADR-025) | win |
 | Everything inside the distro: apt, Homebrew, mise, dotfiles, Docker, CUDA, agents | linux |
 | `/etc/wsl.conf` | linux (WSL target only) |

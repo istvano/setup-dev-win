@@ -815,8 +815,20 @@ omitted and means `user`. The values below are examples only:
 ]
 ```
 
-The catalogue's rules apply: pinned `npx` and `uvx` specs, no wildcard, no `serverName`. A name
-must not equal a catalogue name, and plaintext `http` is accepted only to `127.0.0.1`,
+The catalogue's rules apply (ADR-033):
+
+- A package runner's spec carries a concrete version. The runners are `npx`, `uvx`, `pipx`,
+  `bunx`, `pnpm`, `dlx`, and `npm exec`/`exe`/`x`, `pnpm dlx`, `yarn dlx`, `bun x`, `uv tool run`
+  and `pipx run`. Only `-y`, `--yes`, `-q`, `--quiet` and a pinned `--package`/`-p`/`--from` may
+  come before the spec, and no flag may come before the subcommand: write
+  `uv run --directory DIR server.py`, not `uv --directory DIR run server.py`.
+- npm-registry runners need a full `x.y.z` version: `pkg@1.2.3`, not `pkg@1` or `pkg@1.x`.
+- No shell as the program (`cmd`, `powershell`, `pwsh`, `sh`, `bash`, `zsh`): name the program
+  directly, with no `cmd /c` wrapper.
+- No `${` anywhere in a command or URL: Claude Code expands `${VAR}` before it matches the entry.
+- No wildcard and no `serverName`.
+
+A name must not equal a catalogue name, and plaintext `http` is accepted only to `127.0.0.1`,
 `localhost` or `[::1]` with an explicit numeric port. A server used only inside `dev` goes in
 this file too: the entries are strings, valid on either side.
 
@@ -879,6 +891,8 @@ that moves chrome-devtools needs a catalogue edit by hand.
 refused, because `cmd.exe` re-splits arguments; put Claude Code's native `claude.exe` first.
 The policy matches the exact command, so register an `npx` server exactly as the catalogue
 lists it, with no `cmd /c` wrapper. `list` reads registrations from `%USERPROFILE%\.claude.json`.
+If that file cannot be read, `list` warns and shows every server as not registered, and
+`install` stops without registering anything (`Could not compare the registration of ...`).
 
 Effect on existing servers: servers a plugin brings, servers outside the catalogue and every
 URL server outside it are refused in Claude Code on Windows and in WSL, unless the catalogue or
@@ -893,8 +907,20 @@ authorization under Connected apps in your Atlassian account settings. Nothing h
 either entry for you.
 
 To approve a new server, add it to `mcp\catalogue.json` with a name, a source and an explicit
-version (or an exact `https` URL with no `*`), run `pwsh -File script\mcp.ps1 repin -DryRun` to
-see the render is current, and make the same change in the other two repositories.
+version (or an exact `https` URL with no `*`), then re-render `mcp\managed-settings.json` from the
+repository root and run the gate:
+
+```powershell
+Import-Module .\script\lib\McpCatalogue.psm1
+$render = ConvertTo-McpPolicyText -Entries @(Read-McpCatalogue -Path mcp\catalogue.json)
+[System.IO.File]::WriteAllText((Join-Path $PWD 'mcp\managed-settings.json'), $render)
+pwsh -File script\test.ps1
+```
+
+The gate validates the catalogue and fails unless the committed file is its render. `policy
+apply` and the dotfiles stage refuse, before any UAC prompt, a `mcp\managed-settings.json` that is
+not the render of `mcp\catalogue.json`, so an edit to one without the other cannot be installed.
+Make the same change in the other two repositories.
 
 Acceptance (needs Claude Code installed, which this repository does not do): the operator's
 checks are in `TASKS.md`.
