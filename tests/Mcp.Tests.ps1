@@ -504,7 +504,13 @@ Describe 'pwsh -File script\mcp.ps1' {
         }
 
         It 'restores both files when the second pin fails after the first was written' {
-            Mock -ModuleName McpCommand Set-McpCatalogueVersion -ParameterFilter { $Name -eq 'fetch' } { throw 'disk full' }
+            # The first pin is written (by hand here: Pester 6 has no fall-through to the real
+            # command), then the second fails.
+            Mock -ModuleName McpCommand Set-McpCatalogueVersion {
+                if ($Name -eq 'fetch') { throw 'disk full' }
+                $text = [System.IO.File]::ReadAllText($Path).Replace('"@playwright/mcp@0.0.86"', "`"@playwright/mcp@$Version`"")
+                [System.IO.File]::WriteAllText($Path, $text, [System.Text.UTF8Encoding]::new($false))
+            }
             Invoke-Mcp -Command 'repin' -Argument @('playwright', 'fetch') | Should-Be 1
             ($script:Out -join "`n") | Should-BeLikeString '*Could not repin fetch: disk full*were restored; nothing was changed.*'
             Assert-Unchanged
@@ -736,39 +742,6 @@ Describe 'pwsh -File script\mcp.ps1' {
         }
     }
 
-    Describe 'the external calls' {
-        It 'Invoke-ClaudeCli passes each argument as one element to claude.exe' {
-            Mock -ModuleName McpCommand Get-ClaudeCliPath { 'C:\Users\me\.local\bin\claude.exe' }
-            Mock -ModuleName McpCommand Invoke-Native { $script:Native = @{ FilePath = $FilePath; ArgumentList = @($ArgumentList) }; [pscustomobject]@{ ExitCode = 0; Output = @() } }
-            InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'add', '-s', 'user', 'spaced', '--', 'node', 'C:/My Projects/s.js') }
-            $script:Native.FilePath | Should-Be 'C:\Users\me\.local\bin\claude.exe'
-            $script:Native.ArgumentList | Should-BeCollection @('mcp', 'add', '-s', 'user', 'spaced', '--', 'node', 'C:/My Projects/s.js')
-        }
-
-        It 'Invoke-ClaudeCli refuses a missing claude and a .cmd shim' {
-            Mock -ModuleName McpCommand Invoke-Native { throw 'must not run' }
-            Mock -ModuleName McpCommand Get-ClaudeCliPath { '' }
-            { InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'list') } } | Should-Throw -ExceptionMessage 'The claude CLI is not installed*'
-            Mock -ModuleName McpCommand Get-ClaudeCliPath { 'C:\npm\claude.cmd' }
-            { InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'list') } } | Should-Throw -ExceptionMessage '*not an .exe*'
-            Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-Native
-        }
-
-        It 'Invoke-McpRegistry is one GET with a timeout' {
-            Mock -ModuleName McpCommand Invoke-RestMethod { $script:Rest = @{ Uri = [string]$Uri; TimeoutSec = $TimeoutSec }; [pscustomobject]@{ ok = $true } }
-            $answer = InModuleScope McpCommand { Invoke-McpRegistry -Uri 'https://registry.npmjs.org/@playwright/mcp' }
-            $answer.ok | Should-BeTrue
-            $script:Rest.Uri | Should-Be 'https://registry.npmjs.org/@playwright/mcp'
-            $script:Rest.TimeoutSec | Should-BeGreaterThan 0
-        }
-
-        It 'never asks a registry about a package name that is not plain' {
-            $answer = InModuleScope McpCommand { Get-McpLatestRelease -Registry 'npm' -Package 'evil/../x?y=1' }
-            $answer | Should-Be ''
-            Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-McpRegistry
-        }
-    }
-
     Describe 'the script and its overrides' {
         It 'script\mcp.ps1 is a thin wrapper with -All and -DryRun that does not run when SETUP_DEV_WIN_NO_MAIN is 1' {
             $path = Join-Path (Join-Path $script:Root 'script') 'mcp.ps1'
@@ -788,5 +761,40 @@ Describe 'pwsh -File script\mcp.ps1' {
         It 'the real mcp\ files are untouched by these tests' {
             @((Get-TestHash -Path $script:RealCatalogue), (Get-TestHash -Path $script:RealDeclared)) | Should-BeCollection $script:RealHashes
         }
+    }
+}
+
+# The real Invoke-ClaudeCli and Invoke-McpRegistry, outside the Describe above that mocks them.
+Describe 'the external calls' {
+    It 'Invoke-ClaudeCli passes each argument as one element to claude.exe' {
+        Mock -ModuleName McpCommand Get-ClaudeCliPath { 'C:\Users\me\.local\bin\claude.exe' }
+        Mock -ModuleName McpCommand Invoke-Native { $script:Native = @{ FilePath = $FilePath; ArgumentList = @($ArgumentList) }; [pscustomobject]@{ ExitCode = 0; Output = @() } }
+        InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'add', '-s', 'user', 'spaced', '--', 'node', 'C:/My Projects/s.js') }
+        $script:Native.FilePath | Should-Be 'C:\Users\me\.local\bin\claude.exe'
+        $script:Native.ArgumentList | Should-BeCollection @('mcp', 'add', '-s', 'user', 'spaced', '--', 'node', 'C:/My Projects/s.js')
+    }
+
+    It 'Invoke-ClaudeCli refuses a missing claude and a .cmd shim' {
+        Mock -ModuleName McpCommand Invoke-Native { throw 'must not run' }
+        Mock -ModuleName McpCommand Get-ClaudeCliPath { '' }
+        { InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'list') } } | Should-Throw -ExceptionMessage 'The claude CLI is not installed*'
+        Mock -ModuleName McpCommand Get-ClaudeCliPath { 'C:\npm\claude.cmd' }
+        { InModuleScope McpCommand { Invoke-ClaudeCli -Argument @('mcp', 'list') } } | Should-Throw -ExceptionMessage '*not an .exe*'
+        Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-Native
+    }
+
+    It 'Invoke-McpRegistry is one GET with a timeout' {
+        Mock -ModuleName McpCommand Invoke-RestMethod { $script:Rest = @{ Uri = [string]$Uri; TimeoutSec = $TimeoutSec }; [pscustomobject]@{ ok = $true } }
+        $answer = InModuleScope McpCommand { Invoke-McpRegistry -Uri 'https://registry.npmjs.org/@playwright/mcp' }
+        $answer.ok | Should-BeTrue
+        $script:Rest.Uri | Should-Be 'https://registry.npmjs.org/@playwright/mcp'
+        $script:Rest.TimeoutSec | Should-BeGreaterThan 0
+    }
+
+    It 'never asks a registry about a package name that is not plain' {
+        Mock -ModuleName McpCommand Invoke-McpRegistry { throw 'must not be asked' }
+        $answer = InModuleScope McpCommand { Get-McpLatestRelease -Registry 'npm' -Package 'evil/../x?y=1' }
+        $answer | Should-Be ''
+        Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-McpRegistry
     }
 }
