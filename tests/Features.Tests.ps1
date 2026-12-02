@@ -209,37 +209,46 @@ Describe 'Enable-Features.ps1' {
             $script:Src = Get-Content -LiteralPath $script:ElevatedScript -Raw
             $script:Src | Should-MatchString 'Add-LocalGroupMember\s+-SID\s+''S-1-5-32-578'''
         }
-        It 'Add-HyperVAdminMember passes the member SID as a string, not a SecurityIdentifier' {
-            # A function shadows the real cmdlet, so the test never loads LocalAccounts.
-            function global:Add-LocalGroupMember { param($SID, $Member) }
-            try {
-                $script:Bound = $null
-                Mock Add-LocalGroupMember { $script:Bound = @{ SID = $SID; Member = $Member } }
-                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001'
-                $script:Bound.SID | Should-Be 'S-1-5-32-578'
-                $script:Bound.Member | Should-HaveType ([string])
-                $script:Bound.Member | Should-Be 'S-1-5-21-1-2-3-1001'
-            }
-            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
-        }
-        It 'Add-HyperVAdminMember treats an existing membership as success' {
-            function global:Add-LocalGroupMember { param($SID, $Member) }
-            try {
-                Mock Add-LocalGroupMember {
-                    $record = [System.Management.Automation.ErrorRecord]::new(
-                        [System.Exception]::new('already a member'), 'MemberExists,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand',
-                        [System.Management.Automation.ErrorCategory]::ResourceExists, $null)
-                    throw $record
-                }
-                # A throw here fails the test; returning is the pass.
-                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001' | Should-BeNull
-            }
-            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
-        }
         It 'exits 1 and logs when the add fails' {
             Mock Add-HyperVAdminMember { throw 'access denied' }
             Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 1
             (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-MatchString 'access denied'
+        }
+    }
+
+    # Outside the AddHyperVAdminSid context, whose BeforeEach mocks Add-HyperVAdminMember itself.
+    Context 'Add-HyperVAdminMember' {
+        It 'Add-HyperVAdminMember passes the member SID as a string, not a SecurityIdentifier' {
+            # A global function shadows the real cmdlet, so LocalAccounts is never loaded. It
+            # records its own arguments through a closure: no Pester Mock is needed.
+            $bound = [System.Collections.Generic.List[object]]::new()
+            $stub = { param($SID, $Member) $bound.Add([pscustomobject]@{ SID = $SID; Member = $Member }) }.GetNewClosure()
+            Set-Item -LiteralPath Function:\global:Add-LocalGroupMember -Value $stub
+            try {
+                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001'
+                $bound.Count | Should-Be 1
+                $bound[0].SID | Should-Be 'S-1-5-32-578'
+                $bound[0].Member | Should-HaveType ([string])
+                $bound[0].Member | Should-Be 'S-1-5-21-1-2-3-1001'
+            }
+            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
+        }
+        It 'Add-HyperVAdminMember treats an existing membership as success and rethrows anything else' {
+            $calls = [System.Collections.Generic.List[string]]::new()
+            $stub = {
+                param($SID, $Member)
+                $calls.Add($Member)
+                $id = if ($Member -eq 'S-1-5-21-1-2-3-1001') { 'MemberExists,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand' } else { 'PrincipalNotFound,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand' }
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    [System.Exception]::new($id), $id, [System.Management.Automation.ErrorCategory]::ResourceExists, $null)
+            }.GetNewClosure()
+            Set-Item -LiteralPath Function:\global:Add-LocalGroupMember -Value $stub
+            try {
+                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001' | Should-BeNull
+                { Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1002' } | Should-Throw -ExceptionMessage '*PrincipalNotFound*'
+                $calls.Count | Should-Be 2
+            }
+            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
         }
     }
 
