@@ -675,8 +675,21 @@ function Get-ClaudePolicyIntegrityProblem {
 }
 
 function Get-ClaudePolicyLineDiff {
-    # Internal. A line diff of two texts, diff -u style: ' ' kept, '-' only in -Before, '+' only
-    # in -After. Small files only (a longest-common-subsequence table).
+    <#
+    .SYNOPSIS
+        A line diff of two texts, diff -u style.
+    .DESCRIPTION
+        Every line of both texts in order, prefixed ' ' when kept, '-' when only in -Before and
+        '+' when only in -After. CRLF reads as LF. Small files only (a longest-common-subsequence
+        table). Install-ClaudePolicy shows the drop-in with it before the UAC prompt, and
+        pwsh -File script\mcp.ps1 policy diff the installed files against the declared ones.
+    .PARAMETER Before
+        The installed text.
+    .PARAMETER After
+        The declared text.
+    .OUTPUTS
+        [string[]] The prefixed lines.
+    #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
@@ -906,4 +919,5 @@ Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, T
 Get-ClaudePolicyTargetPath, Get-ClaudePolicyState, Get-ClaudePolicyLatestBackup, Get-ClaudePolicyDropInTargetPath,
 Get-ClaudePolicySuspendedPath, Get-ClaudePolicyCataloguePath, Get-ClaudePolicyLocalPath, Get-ClaudePolicyDropInSourcePath,
 Read-ClaudePolicyLocal, Get-ClaudePolicyDropInState, Test-ClaudePolicySuspended, Get-ClaudePolicySuspendedSince,
-Get-ClaudePolicySuspendedMessage, Get-ClaudePolicyOtherDropIn, Get-ClaudePolicyIntegrityProblem, Install-ClaudePolicy
+Get-ClaudePolicySuspendedMessage, Get-ClaudePolicyOtherDropIn, Get-ClaudePolicyIntegrityProblem, Get-ClaudePolicyLineDiff,
+Install-ClaudePolicy
