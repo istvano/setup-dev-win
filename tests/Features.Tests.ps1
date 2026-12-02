@@ -210,32 +210,35 @@ Describe 'Enable-Features.ps1' {
             $script:Src | Should-MatchString 'Add-LocalGroupMember\s+-SID\s+''S-1-5-32-578'''
         }
         It 'Add-HyperVAdminMember passes the member SID as a string, not a SecurityIdentifier' {
-            # A function shadows the real cmdlet, so the test never loads LocalAccounts.
-            function global:Add-LocalGroupMember { param($SID, $Member) }
+            # A global function shadows the real cmdlet, so LocalAccounts is never loaded. It
+            # records its own arguments through a closure: a Pester Mock of a function defined
+            # here is not the command Add-HyperVAdminMember resolves.
+            $bound = [System.Collections.Generic.List[object]]::new()
+            $stub = { param($SID, $Member) $bound.Add([pscustomobject]@{ SID = $SID; Member = $Member }) }.GetNewClosure()
+            Set-Item -LiteralPath Function:\global:Add-LocalGroupMember -Value $stub
             try {
-                # Collected into a list made here, as the AddCalls mock does: an assignment
-                # inside the mock body would not reach this scope.
-                $script:Bound = [System.Collections.Generic.List[object]]::new()
-                Mock Add-LocalGroupMember { $script:Bound.Add(@{ SID = $SID; Member = $Member }) }
                 Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001'
-                @($script:Bound).Count | Should-Be 1
-                $script:Bound[0].SID | Should-Be 'S-1-5-32-578'
-                $script:Bound[0].Member | Should-HaveType ([string])
-                $script:Bound[0].Member | Should-Be 'S-1-5-21-1-2-3-1001'
+                $bound.Count | Should-Be 1
+                $bound[0].SID | Should-Be 'S-1-5-32-578'
+                $bound[0].Member | Should-HaveType ([string])
+                $bound[0].Member | Should-Be 'S-1-5-21-1-2-3-1001'
             }
             finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
         }
-        It 'Add-HyperVAdminMember treats an existing membership as success' {
-            function global:Add-LocalGroupMember { param($SID, $Member) }
+        It 'Add-HyperVAdminMember treats an existing membership as success and rethrows anything else' {
+            $calls = [System.Collections.Generic.List[string]]::new()
+            $stub = {
+                param($SID, $Member)
+                $calls.Add($Member)
+                $id = if ($Member -eq 'S-1-5-21-1-2-3-1001') { 'MemberExists,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand' } else { 'PrincipalNotFound,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand' }
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    [System.Exception]::new($id), $id, [System.Management.Automation.ErrorCategory]::ResourceExists, $null)
+            }.GetNewClosure()
+            Set-Item -LiteralPath Function:\global:Add-LocalGroupMember -Value $stub
             try {
-                Mock Add-LocalGroupMember {
-                    $record = [System.Management.Automation.ErrorRecord]::new(
-                        [System.Exception]::new('already a member'), 'MemberExists,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand',
-                        [System.Management.Automation.ErrorCategory]::ResourceExists, $null)
-                    throw $record
-                }
-                # A throw here fails the test; returning is the pass.
                 Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001' | Should-BeNull
+                { Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1002' } | Should-Throw -ExceptionMessage '*PrincipalNotFound*'
+                $calls.Count | Should-Be 2
             }
             finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
         }
