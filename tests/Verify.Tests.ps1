@@ -48,20 +48,22 @@ Describe 'Invoke-VerifyChecks' {
         }
         Mock -ModuleName Verify Get-KernelDmaProtectionState { 'on' }
         $script:PolicyState = 'matches'
-        Mock -ModuleName Verify Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
+        # The policy checks are ClaudePolicy's (Get-ClaudePolicyManagedProblem, Get-ClaudePolicyDropInProblem):
+        # their inputs are mocked in the ClaudePolicy copy that Verify imported.
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
         # The drop-in and the policy directories: nothing on this machine is read.
         $script:Since = [datetime]::new(2026, 12, 2, 10, 11, 12, [System.DateTimeKind]::Utc)
-        Mock -ModuleName Verify Get-ClaudePolicySuspendedSince { $script:Since }
-        Mock -ModuleName Verify Test-ClaudePolicySuspended { $script:PolicyState -eq 'suspended' }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicySuspendedSince { $script:Since }
+        Mock -ModuleName 'Verify/ClaudePolicy' Test-ClaudePolicySuspended { $script:PolicyState -eq 'suspended' }
         $script:Integrity = @()
-        Mock -ModuleName Verify Get-ClaudePolicyIntegrityProblem { $script:Integrity }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyIntegrityProblem { $script:Integrity }
         $script:Local = [pscustomobject]@{ Path = 'C:\Users\me\.config\setup-dev-win\mcp-local.json'; Exists = $false; Entries = @(); Problems = @(); DropInText = '' }
-        Mock -ModuleName Verify Read-ClaudePolicyLocal { $script:Local }
+        Mock -ModuleName 'Verify/ClaudePolicy' Read-ClaudePolicyLocal { $script:Local }
         $script:DropInState = 'absent'
-        Mock -ModuleName Verify Get-ClaudePolicyDropInState { $script:DropInState }
-        Mock -ModuleName Verify Get-ClaudePolicyDropInTargetPath { 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json' }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyDropInState { $script:DropInState }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyDropInTargetPath { 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json' }
         $script:OtherDropIns = @()
-        Mock -ModuleName Verify Get-ClaudePolicyOtherDropIn { $script:OtherDropIns }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyOtherDropIn { $script:OtherDropIns }
         $script:PtSeeded = 'true'
         $script:PtDiagOn = $false
         Mock -ModuleName Verify Get-SetupSetting { $script:PtSeeded }

@@ -525,8 +525,10 @@ Describe 'pwsh -File script\mcp.ps1' {
 
         It 'keeps and names the backup when the restore itself fails' {
             Mock -ModuleName McpCommand Test-McpDeclaredFile { @('the render is wrong') }
-            Mock -ModuleName McpCommand Copy-McpRepinFile { throw 'Access to the path is denied.' }
+            # A directory where the restore copy goes makes the restore itself fail.
+            $null = New-Item -ItemType Directory -Path "$script:Catalogue.restore"
             Invoke-Mcp -Command 'repin' -Argument @('playwright') | Should-Be 1
+            Remove-Item -LiteralPath "$script:Catalogue.restore" -Recurse -Force
             $text = $script:Out -join "`n"
             $text | Should-NotBeLikeString '*were restored*'
             $match = [regex]::Match($text, 'could not be restored; the originals are in (.+?) \(copy both back into mcp\\ by hand\)')
@@ -535,6 +537,28 @@ Describe 'pwsh -File script\mcp.ps1' {
             [Convert]::ToHexString([System.IO.File]::ReadAllBytes((Join-Path $backup 'catalogue.json'))) | Should-Be ([Convert]::ToHexString($script:CatalogueBefore))
             [Convert]::ToHexString([System.IO.File]::ReadAllBytes((Join-Path $backup 'managed-settings.json'))) | Should-Be ([Convert]::ToHexString($script:DeclaredBefore))
             Remove-Item -LiteralPath $backup -Recurse -Force
+        }
+
+        It 'restores and removes the backup before any output, even when the pipeline stops and output throws' {
+            # Ctrl-C stops the pipeline: the step in progress throws PipelineStoppedException, and
+            # so can any later attempt to write output. The backup lives in a TEMP of its own here.
+            $temp = Join-Path $script:Base 'temp'
+            $null = New-Item -ItemType Directory -Path $temp
+            $savedTemp = @{ TEMP = $env:TEMP; TMP = $env:TMP }
+            $env:TEMP = $temp
+            $env:TMP = $temp
+            try {
+                Mock -ModuleName McpCommand Test-McpDeclaredFile { throw [System.Management.Automation.PipelineStoppedException]::new() }
+                Mock -ModuleName McpCommand Write-Warn { throw [System.Management.Automation.PipelineStoppedException]::new() }
+                { Invoke-Mcp -Command 'repin' -Argument @('playwright') } | Should-Throw
+                Should-Invoke -ModuleName McpCommand -CommandName Write-Warn
+                Assert-Unchanged
+                @(Get-ChildItem -LiteralPath $temp -Force).Count | Should-Be 0 -Because 'the backup is removed before any output'
+            }
+            finally {
+                $env:TEMP = $savedTemp.TEMP
+                $env:TMP = $savedTemp.TMP
+            }
         }
 
         It 'leaves no backup behind when it succeeds or restores' {
@@ -621,16 +645,21 @@ Describe 'pwsh -File script\mcp.ps1' {
         Context 'verify' {
             BeforeEach {
                 $script:PolicyState = 'matches'
-                Mock -ModuleName McpCommand Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
-                Mock -ModuleName McpCommand Test-ClaudePolicySuspended { $script:PolicyState -eq 'suspended' }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Test-ClaudePolicySuspended { $script:PolicyState -eq 'suspended' }
                 $script:Since = [datetime]::new(2026, 12, 2, 10, 11, 12, [System.DateTimeKind]::Utc)
-                Mock -ModuleName McpCommand Get-ClaudePolicySuspendedSince { $script:Since }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Get-ClaudePolicySuspendedSince { $script:Since }
                 $script:Integrity = @()
-                Mock -ModuleName McpCommand Get-ClaudePolicyIntegrityProblem { $script:Integrity }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Get-ClaudePolicyIntegrityProblem { $script:Integrity }
                 $script:DropInState = 'absent'
-                Mock -ModuleName McpCommand Get-ClaudePolicyDropInState { $script:DropInState }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Get-ClaudePolicyDropInState { $script:DropInState }
                 $script:OtherDropIns = @()
-                Mock -ModuleName McpCommand Get-ClaudePolicyOtherDropIn { $script:OtherDropIns }
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Get-ClaudePolicyOtherDropIn { $script:OtherDropIns }
+                # The checks are ClaudePolicy's own functions, so the local file is mocked in there too.
+                Mock -ModuleName 'McpCommand/ClaudePolicy' Read-ClaudePolicyLocal {
+                    $render = if ($script:LocalText -and @($script:LocalProblems).Count -eq 0) { Get-TestDropIn -Json $script:LocalText } else { '' }
+                    [pscustomobject]@{ Path = $script:LocalPath; Exists = [bool]$script:LocalText; Entries = @(); Problems = @($script:LocalProblems); DropInText = $render }
+                }
             }
 
             It 'passes both checks when the policy matches and no drop-in is declared or installed' {
@@ -756,6 +785,22 @@ Describe 'pwsh -File script\mcp.ps1' {
                     Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains('SETUP_DEV_WIN_CLAUDE_CONFIG') } |
                     ForEach-Object Name)
             $readers | Should-BeCollection @('McpCommand.psm1')
+        }
+
+        It 'verify.ps1 and policy verify share one implementation of the policy checks' {
+            $lib = Join-Path (Join-Path $script:Root 'script') 'lib'
+            foreach ($caller in @((Join-Path $lib 'McpCommand.psm1'), (Join-Path (Join-Path (Join-Path $script:Root 'script') 'stages') 'Verify.psm1'))) {
+                $text = [System.IO.File]::ReadAllText($caller)
+                $text | Should-BeLikeString '*Get-ClaudePolicyManagedProblem -Hint *'
+                $text | Should-BeLikeString '*Get-ClaudePolicyDropInProblem -Hint *'
+            }
+            # The reasons themselves are written once, in ClaudePolicy.psm1.
+            foreach ($reason in 'each can widen the allowlist, so review', 'not installed; run $Hint', 'differs from mcp\managed-settings.json; run $Hint', 'differs from the render of') {
+                $writers = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'script') -Recurse -File -Include '*.ps1', '*.psm1' |
+                        Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains($reason) } |
+                        ForEach-Object Name)
+                $writers | Should-BeCollection @('ClaudePolicy.psm1') -Because $reason
+            }
         }
 
         It 'the real mcp\ files are untouched by these tests' {

@@ -674,6 +674,77 @@ function Get-ClaudePolicyIntegrityProblem {
     return $problems.ToArray()
 }
 
+function Get-ClaudePolicyManagedProblem {
+    <#
+    .SYNOPSIS
+        The 'Claude Code managed policy' check: why it fails, or '' when it passes.
+    .DESCRIPTION
+        The one implementation behind verify.ps1's check and pwsh -File script\mcp.ps1 policy
+        verify, so the two cannot disagree. While suspended, exactly the SUSPENDED line.
+        Otherwise the installed state (absent, differs, unreadable) and every integrity problem
+        of the policy directories and files, joined with spaces. Reads only. Throws when the
+        declared policy cannot be read.
+    .PARAMETER Hint
+        The command that fixes it, ending in a full stop, as the caller names it.
+    .OUTPUTS
+        [string] The reason; empty when the check passes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Hint
+    )
+    $state = Get-ClaudePolicyState
+    if ($state -eq 'suspended') { return (Get-ClaudePolicySuspendedMessage -Since (Get-ClaudePolicySuspendedSince)) }
+    $problems = [System.Collections.Generic.List[string]]::new()
+    if ($state -eq 'absent') { $problems.Add("not installed; run $Hint") }
+    elseif ($state -eq 'differs') { $problems.Add("differs from mcp\managed-settings.json; run $Hint") }
+    elseif ($state -eq 'unreadable') { $problems.Add("cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $Hint") }
+    foreach ($problem in @(Get-ClaudePolicyIntegrityProblem)) { $problems.Add("$problem.") }
+    return ($problems -join ' ')
+}
+
+function Get-ClaudePolicyDropInProblem {
+    <#
+    .SYNOPSIS
+        The 'Claude Code MCP drop-in' check: why it fails, or '' when it passes.
+    .DESCRIPTION
+        The one implementation behind verify.ps1's check and pwsh -File script\mcp.ps1 policy
+        verify. Unless suspended (the drop-in moved with the policy, and the managed check says
+        SUSPENDED): a refused machine-local file, or an installed drop-in that is missing,
+        differs from the local file's render, or is installed with no local file declaring it.
+        Always: any other drop-in in managed-settings.d. Joined with spaces. Reads only.
+    .PARAMETER Hint
+        The command that fixes it, ending in a full stop, as the caller names it.
+    .OUTPUTS
+        [string] The reason; empty when the check passes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Hint
+    )
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $installed = Get-ClaudePolicyDropInTargetPath
+    if (-not (Test-ClaudePolicySuspended)) {
+        $local = Read-ClaudePolicyLocal
+        if (@($local.Problems).Count -gt 0) {
+            $problems.Add("the machine-local MCP file $($local.Path) is refused ($(@($local.Problems) -join '; ')); fix it, then run $Hint")
+        }
+        else {
+            $state = Get-ClaudePolicyDropInState -Expected $local.DropInText
+            if ($state -eq 'absent' -and $local.DropInText) { $problems.Add("$installed is not installed ($($local.Path) declares machine-local servers); run $Hint") }
+            elseif ($state -eq 'differs') { $problems.Add("$installed differs from the render of $($local.Path); run $Hint") }
+            elseif ($state -eq 'stale') { $problems.Add("$installed is installed but no local file declares it ($($local.Path)); run $Hint") }
+        }
+    }
+    $others = @(Get-ClaudePolicyOtherDropIn)
+    if ($others.Count -gt 0) {
+        $problems.Add("unexpected drop-ins in $(Split-Path -Parent $installed): $($others -join ', '); each can widen the allowlist, so review and remove them.")
+    }
+    return ($problems -join ' ')
+}
+
 function Get-ClaudePolicyLineDiff {
     <#
     .SYNOPSIS
@@ -919,5 +990,5 @@ Export-ModuleMember -Function Get-ClaudePolicyDeclaredPath, Read-ClaudePolicy, T
 Get-ClaudePolicyTargetPath, Get-ClaudePolicyState, Get-ClaudePolicyLatestBackup, Get-ClaudePolicyDropInTargetPath,
 Get-ClaudePolicySuspendedPath, Get-ClaudePolicyCataloguePath, Get-ClaudePolicyLocalPath, Get-ClaudePolicyDropInSourcePath,
 Read-ClaudePolicyLocal, Get-ClaudePolicyDropInState, Test-ClaudePolicySuspended, Get-ClaudePolicySuspendedSince,
-Get-ClaudePolicySuspendedMessage, Get-ClaudePolicyOtherDropIn, Get-ClaudePolicyIntegrityProblem, Get-ClaudePolicyLineDiff,
-Install-ClaudePolicy
+Get-ClaudePolicySuspendedMessage, Get-ClaudePolicyOtherDropIn, Get-ClaudePolicyIntegrityProblem, Get-ClaudePolicyManagedProblem,
+Get-ClaudePolicyDropInProblem, Get-ClaudePolicyLineDiff, Install-ClaudePolicy

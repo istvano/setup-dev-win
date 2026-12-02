@@ -460,47 +460,6 @@ function Test-McpDeclaredFile {
     return $problems.ToArray()
 }
 
-function Copy-McpRepinFile {
-    # Internal, mockable. Puts one file back from its backup: a copy beside it, then a rename over
-    # it, so the file is never half written.
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Backup,
-        [Parameter(Mandatory)][string]$Path
-    )
-    $restore = "$Path.restore"
-    [System.IO.File]::Copy($Backup, $restore, $true)
-    [System.IO.File]::Move($restore, $Path, $true)
-}
-
-function Restore-McpRepinBackup {
-    # Internal. Puts the catalogue and its render back from the backup; $false when either could
-    # not be restored (the backup is then kept).
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param(
-        [Parameter(Mandatory)][string]$Backup,
-        [Parameter(Mandatory)][string]$CataloguePath,
-        [Parameter(Mandatory)][string]$DeclaredPath
-    )
-    $ok = $true
-    try {
-        if (Test-Path -LiteralPath "$DeclaredPath.new") { Remove-Item -LiteralPath "$DeclaredPath.new" -Force }
-    }
-    catch {
-        $ok = $false
-    }
-    foreach ($file in @(@{ Path = $CataloguePath; Name = 'catalogue.json' }, @{ Path = $DeclaredPath; Name = 'managed-settings.json' })) {
-        try {
-            Copy-McpRepinFile -Backup (Join-Path -Path $Backup -ChildPath $file.Name) -Path $file.Path
-        }
-        catch {
-            $ok = $false
-        }
-    }
-    return $ok
-}
-
 function Update-McpCataloguePin {
     # Internal. Rewrites the planned pins and re-renders mcp\managed-settings.json, after backing
     # both files up. Any failure, or an interruption (Ctrl-C runs the finally block), puts both
@@ -512,12 +471,16 @@ function Update-McpCataloguePin {
     $catalogue = Get-ClaudePolicyCataloguePath
     $declared = Get-ClaudePolicyDeclaredPath
     if (-not $PSCmdlet.ShouldProcess($catalogue, 'Repin')) { return }
-    $backup = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "setup-dev-win-repin-$([guid]::NewGuid().ToString('N'))"
+    $backup = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "setup-dev-win-repin-$([guid]::NewGuid().ToString('N'))")
     $null = [System.IO.Directory]::CreateDirectory($backup)
-    [System.IO.File]::Copy($catalogue, (Join-Path -Path $backup -ChildPath 'catalogue.json'))
-    [System.IO.File]::Copy($declared, (Join-Path -Path $backup -ChildPath 'managed-settings.json'))
+    $files = @(
+        @{ Path = $catalogue; Backup = [System.IO.Path]::Combine($backup, 'catalogue.json') }
+        @{ Path = $declared; Backup = [System.IO.Path]::Combine($backup, 'managed-settings.json') }
+    )
+    foreach ($file in $files) { [System.IO.File]::Copy($file.Path, $file.Backup) }
     $done = $false
     $restored = $false
+    $removed = $false
     $failure = ''
     try {
         foreach ($step in $Plan) {
@@ -545,19 +508,48 @@ function Update-McpCataloguePin {
         $failure = $_.Exception.Message
     }
     finally {
+        # Restore and remove the backup FIRST, with .NET calls only and no command output: while
+        # Ctrl-C stops the pipeline, writing output (a warning, or a function's return value)
+        # can throw, and nothing after it in this block would run.
         if (-not $done) {
-            $restored = Restore-McpRepinBackup -Backup $backup -CataloguePath $catalogue -DeclaredPath $declared
-            if (-not $failure) {
-                if ($restored) {
-                    Write-Warn 'Interrupted. Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed.'
+            $restored = $true
+            foreach ($file in $files) {
+                try {
+                    # A copy beside the file, then a rename over it: never half written.
+                    [System.IO.File]::Copy($file.Backup, "$($file.Path).restore", $true)
+                    [System.IO.File]::Move("$($file.Path).restore", $file.Path, $true)
                 }
-                else {
-                    Write-Warn "Interrupted. mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
+                catch {
+                    $restored = $false
                 }
             }
+            try {
+                [System.IO.File]::Delete("$declared.new")
+            }
+            catch {
+                $restored = $false
+            }
         }
-        if ($done -or $restored) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($done -or $restored) {
+            try {
+                [System.IO.Directory]::Delete($backup, $true)
+                $removed = $true
+            }
+            catch {
+                $removed = $false
+            }
+        }
+        # Output last.
+        if (-not $done -and -not $failure) {
+            if ($restored) {
+                Write-Warn 'Interrupted. Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed.'
+            }
+            else {
+                Write-Warn "Interrupted. mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
+            }
+        }
     }
+    if (($done -or $restored) -and -not $removed) { Write-Warn "The backup $backup could not be removed; delete it by hand." }
     if ($restored) { throw "$failure Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed." }
     if (-not $done) {
         throw "$failure mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
@@ -649,52 +641,6 @@ function Suspend-McpPolicy {
     Write-Warn 'The Claude Code MCP policy is suspended. Run pwsh -File script\mcp.ps1 policy resume to restore it.'
 }
 
-function Get-McpManagedPolicyProblem {
-    # Internal. verify.ps1's 'Claude Code managed policy' check, with this command's hint.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)][string]$Hint
-    )
-    $state = Get-ClaudePolicyState
-    if ($state -eq 'suspended') { return (Get-ClaudePolicySuspendedMessage -Since (Get-ClaudePolicySuspendedSince)) }
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($state -eq 'absent') { $problems.Add("not installed; run $Hint") }
-    elseif ($state -eq 'differs') { $problems.Add("differs from mcp\managed-settings.json; run $Hint") }
-    elseif ($state -eq 'unreadable') { $problems.Add("cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $Hint") }
-    foreach ($problem in @(Get-ClaudePolicyIntegrityProblem)) { $problems.Add("$problem.") }
-    return ($problems -join ' ')
-}
-
-function Get-McpDropInProblem {
-    # Internal. verify.ps1's 'Claude Code MCP drop-in' check, with this command's hint.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)][string]$Hint
-    )
-    $problems = [System.Collections.Generic.List[string]]::new()
-    $installed = Get-ClaudePolicyDropInTargetPath
-    # While suspended the drop-in was moved with the policy; the managed check says SUSPENDED.
-    if (-not (Test-ClaudePolicySuspended)) {
-        $local = Read-ClaudePolicyLocal
-        if (@($local.Problems).Count -gt 0) {
-            $problems.Add("the machine-local MCP file $($local.Path) is refused ($(@($local.Problems) -join '; ')); fix it, then run $Hint")
-        }
-        else {
-            $state = Get-ClaudePolicyDropInState -Expected $local.DropInText
-            if ($state -eq 'absent' -and $local.DropInText) { $problems.Add("$installed is not installed ($($local.Path) declares machine-local servers); run $Hint") }
-            elseif ($state -eq 'differs') { $problems.Add("$installed differs from the render of $($local.Path); run $Hint") }
-            elseif ($state -eq 'stale') { $problems.Add("$installed is installed but no local file declares it ($($local.Path)); run $Hint") }
-        }
-    }
-    $others = @(Get-ClaudePolicyOtherDropIn)
-    if ($others.Count -gt 0) {
-        $problems.Add("unexpected drop-ins in $(Split-Path -Parent $installed): $($others -join ', '); each can widen the allowlist, so review and remove them.")
-    }
-    return ($problems -join ' ')
-}
-
 function Write-McpCheck {
     # Internal. One OK or FAIL line, as verify.ps1 prints it; $true when the check passed.
     [CmdletBinding()]
@@ -712,20 +658,20 @@ function Write-McpCheck {
 }
 
 function Test-McpPolicy {
-    # Internal. policy verify: verify.ps1's two policy checks (SUSPENDED included); 1 when either
-    # fails. Reads only.
+    # Internal. policy verify: verify.ps1's two policy checks, the same functions with this
+    # command's hint (SUSPENDED included); 1 when either fails. Reads only.
     [CmdletBinding()]
     [OutputType([int])]
     param()
     $hint = 'pwsh -File script\mcp.ps1 policy apply.'
     try {
-        $managed = [string](Get-McpManagedPolicyProblem -Hint $hint)
+        $managed = [string](Get-ClaudePolicyManagedProblem -Hint $hint)
     }
     catch {
         $managed = $_.Exception.Message
     }
     try {
-        $dropIn = [string](Get-McpDropInProblem -Hint $hint)
+        $dropIn = [string](Get-ClaudePolicyDropInProblem -Hint $hint)
     }
     catch {
         $dropIn = $_.Exception.Message
