@@ -281,10 +281,15 @@ Describe 'Get-McpCatalogueRow' {
         @($script:Rows | ForEach-Object Name) | Should-BeCollection $script:Names
     }
 
-    It 'names the playwright row as the brief does' {
-        # The brief's literal contract on the real catalogue (Task 1, Step 1).
+    It 'names the playwright row as the brief does, at the catalogue''s pin' {
+        # The brief's shape on the real catalogue: npm, @playwright/mcp, and the version the
+        # catalogue pins, read from the JSON itself so a repin never breaks this test.
+        $raw = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($script:CataloguePath)) -AsHashtable -NoEnumerate
+        $spec = @(@($raw | Where-Object { $_['name'] -ceq 'playwright' })[0]['command'])[-1]
+        $spec | Should-MatchString '\A@playwright/mcp@[0-9]'
+        $pin = $spec.Substring('@playwright/mcp@'.Length)
         $row = Get-Row -Name 'playwright'
-        @($row.Kind, $row.Registry, $row.Package, $row.Version) | Should-BeCollection @('command', 'npm', '@playwright/mcp', '0.0.86')
+        @($row.Kind, $row.Registry, $row.Package, $row.Version) | Should-BeCollection @('command', 'npm', '@playwright/mcp', $pin)
     }
 
     It 'names the registry, package and version of <Name> (fixture)' -ForEach @(
