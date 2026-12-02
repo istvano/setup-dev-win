@@ -84,6 +84,29 @@ setup-dev-mac.
   `install NAME...|-All` (`claude mcp add -s user …`, refused with
   `<name> is not in the installed policy; run pwsh -File script\mcp.ps1 policy apply first.`);
   `policy apply|verify|diff|suspend|resume`.
+- **Hardening ported from setup-dev-mac** (its final review, 2026-12-02; amends the rules above;
+  Ruling: the port copies the hardened behaviour, not the first version — cost if wrong: extra
+  work in Tasks 1–2):
+  - URLs parsed with `[System.Uri]` plus explicit checks: scheme literally `http` or `https`;
+    no userinfo (`@` before the host); no `*` anywhere; port empty or digits; catalogue https
+    only; a local loopback `http` URL needs an explicit port. Refused examples (one test each):
+    `https://localhost:1@*/mcp`, `https://127.0.0.1:443*/mcp`, `http://127.0.0.1:5055@evil.example/mcp`,
+    `http://127.0.0.1:5055/*`, `*://localhost/mcp`.
+  - Resolver commands: before the package spec only `-y`, `--yes`, `-q`, `--quiet` and
+    `--package`/`-p`/`--from` with a pinned value are allowed; otherwise
+    `<program> flag <flag> is not allowed before the package spec; only -y, --yes, -q, --quiet and pinned --package/-p/--from are`.
+    The same rule in `Get-ClaudePolicyEntryProblem` and in the elevated script's drop-in check.
+  - Local file: refused unless its owner is the current user and no Allow ACE grants write,
+    modify or full control to any principal other than the current user, SYSTEM and
+    Administrators; validated and rendered from ONE read. Before the UAC prompt, the entries
+    the drop-in allows are printed with a line diff against the installed drop-in (on resume,
+    against the suspended copy) and `These entries widen the allowlist on this machine.`
+  - The elevated script receives `-DropInSha256`; it writes `50-local.json.new`, re-reads it,
+    requires the sha256 to match and the content to be exactly `{"allowedMcpServers": [...]}`
+    with valid one-key entries, then moves it into place; any failure removes `.new`, exit 2.
+  - Verify fails, naming them, on any `managed-settings.d\*.json` other than `50-local.json`.
+  - Lessons from the Mac build: tests never touch the real `mcp\` files and use fixed pins in a
+    temporary copy; one mockable function per external call; check CI on every pushed head.
 - **Repository rules:** the gate (`pwsh -File script\test.ps1`) runs in CI; LF files; no
   string literal starting with `~`; `$PSNativeCommandUseErrorActionPreference = $true`; commits
   end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; push to `mcp-command`
@@ -115,7 +138,8 @@ Kind, Entry, Registry, Package, Version, Origin; `Set-McpCatalogueVersion -Path 
 
 - [ ] **Step 1: Failing tests:** render equals the committed `managed-settings.json`; canonical
   text equals `catalogue.json`; 19 names in order; one-defect cases refused (duplicate,
-  `Bad_Name`, source `cli`, connector with command, both keys, `@latest`, `*` URL); a
+  `Bad_Name`, source `cli`, connector with command, both keys, `@latest`, `*` URL, the five URL
+  bypasses and the resolver-flag cases of "Hardening ported from setup-dev-mac"); a
   playwright row with Registry `npm`, Package `@playwright/mcp`, Version `0.0.86`.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Commit** `feat: mcp\catalogue.json names the MCP servers and renders the policy`; push; `gh pr checks` passes.
@@ -136,7 +160,9 @@ code); `Get-ClaudePolicySuspendedSince` → `[datetime]` or `$null`.
   and removes; `-Suspend` moves both with one stamp; `-Resume` installs the declared bytes
   (moved copy edited first is not restored) and removes `suspended\`; verify shows the exact
   SUSPENDED text; the stage installs the drop-in when a local file exists and removes a stale
-  one; a bad local file warns and installs nothing local.
+  one; a bad local file warns and installs nothing local; a local file with a foreign owner or a
+  write ACE for Everyone is refused; the entries and diff are printed before the elevated call;
+  `-DropInSha256` mismatch → exit 2 and no `.new` left; verify fails on a foreign drop-in.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Commit** `feat: install machine-local MCP servers as a drop-in; suspend and resume the policy`; push; checks pass.
 
