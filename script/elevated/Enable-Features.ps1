@@ -77,10 +77,13 @@ function Write-ElevatedLine {
 function Add-HyperVAdminMember {
     # The one place the Hyper-V Administrators group changes. The group is named by
     # its well-known SID, never by a localised name. Already a member is success.
+    # -Member gets the SID as a string: Add-LocalGroupMember resolves a SID string, but
+    # cannot bind a SecurityIdentifier object (seen on hardware, 2026-12-02: "Cannot
+    # convert ... SecurityIdentifier ... to type LocalPrincipal").
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Sid)
     try {
-        Add-LocalGroupMember -SID 'S-1-5-32-578' -Member ([System.Security.Principal.SecurityIdentifier]::new($Sid))
+        Add-LocalGroupMember -SID 'S-1-5-32-578' -Member $Sid
     }
     catch {
         if ($_.FullyQualifiedErrorId -like 'MemberExists*') { return }
