@@ -232,6 +232,21 @@ Describe 'Get-TestVmBaseImage' {
 }
 
 Describe 'Convert-TestVmImage' {
+    It 'makes the converted partial dense before it becomes the base' {
+        Mock -ModuleName TestVmImage Copy-TestVmDenseFile {}
+        $script:BaseOut = Get-TestVmBaseImage -CacheDir $script:Cache
+        Should -Invoke -ModuleName TestVmImage Copy-TestVmDenseFile -Times 1 -Exactly -ParameterFilter {
+            $Path -like '*.partial' -and $Path.StartsWith("$($script:BaseOut).")
+        }
+    }
+
+    It 'makes an already cached base dense (a sparse base from an earlier version)' {
+        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
+        Mock -ModuleName TestVmImage Copy-TestVmDenseFile {}
+        $script:BaseOut = Get-TestVmBaseImage -CacheDir $script:Cache
+        Should -Invoke -ModuleName TestVmImage Copy-TestVmDenseFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:BaseOut }
+    }
+
     It 'runs qemu-img convert to a dynamic vhdx' -Skip:(-not $IsWindows) {
         $dir = New-Dir
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -242,5 +257,30 @@ Describe 'Convert-TestVmImage' {
         Mock -ModuleName TestVmImage Get-QemuImgPath { $fake }.GetNewClosure()
         & (Get-Module TestVmImage) { Convert-TestVmImage -Source $args[0] -Destination 'out.vhdx' } $src
         (Get-Content -LiteralPath $log -Raw) | Should -Match ([regex]::Escape("convert -O vhdx -o subformat=dynamic `"$src`" out.vhdx"))
+    }
+}
+
+Describe 'Copy-TestVmDenseFile' {
+    It 'leaves a file that is not sparse untouched' {
+        $file = New-Dir
+        [System.IO.File]::WriteAllBytes($file, [byte[]](1..64))
+        $before = (Get-Item -LiteralPath $file).LastWriteTimeUtc
+        Start-Sleep -Milliseconds 50
+        InModuleScope TestVmImage -Parameters @{ File = $file } { param($File) Copy-TestVmDenseFile -Path $File }
+        (Get-Item -LiteralPath $file).LastWriteTimeUtc | Should -Be $before
+    }
+    It 'replaces a sparse file with a non-sparse copy of the same bytes' -Skip:(-not $IsWindows) {
+        $file = New-Dir
+        $bytes = [byte[]]::new(3MB)
+        $bytes[0] = 7; $bytes[-1] = 9
+        [System.IO.File]::WriteAllBytes($file, $bytes)
+        & "$env:SystemRoot\System32\fsutil.exe" sparse setflag $file | Out-Null
+        (Get-Item -LiteralPath $file).Attributes.HasFlag([System.IO.FileAttributes]::SparseFile) | Should -BeTrue -Because 'the fixture must start sparse'
+        Mock -ModuleName TestVmImage Write-Info {}
+        InModuleScope TestVmImage -Parameters @{ File = $file } { param($File) Copy-TestVmDenseFile -Path $File }
+        (Get-Item -LiteralPath $file).Attributes.HasFlag([System.IO.FileAttributes]::SparseFile) | Should -BeFalse
+        $expected = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData($bytes)).Replace('-', '')
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash | Should -Be $expected
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $file) -Filter "$(Split-Path -Leaf $file).*.dense") | Should -BeNullOrEmpty
     }
 }
