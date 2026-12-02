@@ -765,7 +765,7 @@ Decisions:
   differs or is unreadable. A declined prompt or a failure warns and leaves the stage `done`
   (ADR-024); verify keeps reporting it. `-Plan` calls nothing.
 - Verify has a counted check, `Claude Code managed policy`, with one message per state. It checks
-  only `managed-settings.json`: `managed-settings.d\*.json` drop-ins (merged with the file) and an
+  only `managed-settings.json` (ADR-033 adds the drop-in checks): `managed-settings.d\*.json` drop-ins (merged with the file) and an
   HKLM registry policy (ranked above the file), both admin-only, can change the effective policy
   without verify seeing it (Claude Code documentation, checked 2026-11-29).
 
@@ -923,3 +923,108 @@ approved-catalogue pattern: the policy says what may run, the operator adds what
 Acceptance, on Windows, after merge: `claude mcp add --transport http -s user atlassian
 https://mcp.atlassian.com/v2/mcp`, then `claude mcp login atlassian`; `claude mcp get atlassian`
 reports Connected with the managed policy installed.
+
+## ADR-033: The mcp command, a named catalogue, machine-local servers, suspend
+
+Status: accepted, 2026-12-02; operator decision. Design: setup-dev-mac
+`docs/superpowers/specs/2026-12-02-mcp-catalogue-local-suspend-design.md`. The same change is
+setup-dev-mac ADR-060 and setup-dev-linux-wsl's catalogue change. Extends ADR-030 and ADR-032.
+Their rules hold: servers match by `serverCommand` or `serverUrl`, never `serverName`; every
+package spec carries an explicit version; a URL is one exact `https` endpoint with no `*`.
+
+Why. With the Mac's policy installed, a new Claude Code session loaded only Atlassian. The
+operator uses more servers. Three needs followed: allow the public servers and claude.ai
+connectors in use, each by the narrowest entry that works; allow project servers that name
+private hosts or machine paths without those values entering a tracked file; and set the policy
+aside briefly and put it back. The operator expects to handle MCP servers often, so one command
+owns it.
+
+Approaches. A, chosen: a named catalogue for public entries, an untracked per-machine file
+installed as a `managed-settings.d` drop-in, and suspend and resume. Claude Code merges
+`managed-settings.json` and `managed-settings.d\*.json` as one managed source and combines their
+lists (managed-settings documentation, read 2026-12-02), so the drop-in widens the allowlist on
+one machine and the reviewed catalogue stays as it is. B, everything in the catalogue: rejected,
+private hosts and absolute paths would sit in a tracked file and every machine would allow every
+project's servers. C, drop `allowManagedMcpServersOnly`: rejected, any settings file could then
+widen the allowlist, which is what the policy exists to prevent.
+
+The catalogue. `mcp\catalogue.json` is the source of truth: 19 entries, each `{ name, source,
+command }` or `{ name, source, url }`, byte for byte setup-dev-mac's `mcp/catalogue.json`. Names
+match `\A[a-z0-9][a-z0-9-]*\z` and are unique. `source` says who brings the server: `user` (the
+operator registers it; `mcp install` can), `plugin` (a Claude Code plugin brings it and its pin
+follows the plugin), `connector` (claude.ai brings it, never installed or repinned, always a URL)
+and `project` (a project's `.mcp.json` brings it; skipped like `plugin`). `mcp\managed-settings.json`
+is the render, still committed: the Mac's file plus `"wslInheritsWindowsSettings": true`, and
+`tests\McpCatalogue.Tests.ps1` fails when the committed file differs from the render. Canva and
+CodeRabbit are not allowed, by operator decision. The ADR-032 Atlassian URL is unchanged.
+
+Machine-local servers. `%USERPROFILE%\.config\setup-dev-win\mcp-local.json` is a JSON array in
+the catalogue's shape, `source` optional and meaning `user`. The operator's override is
+`SETUP_DEV_WIN_MCP_LOCAL`. The catalogue's rules apply, a name must not equal a catalogue name,
+and plaintext `http` is allowed only to `127.0.0.1`, `localhost` or `[::1]` with an explicit
+numeric port. The command renders it, without elevation, to
+`%LOCALAPPDATA%\setup-dev-win\50-local.json`; the elevated script installs that file as
+`%ProgramFiles%\ClaudeCode\managed-settings.d\50-local.json`. No local file, or an empty one,
+means no drop-in: an installed one is removed after a backup beside it. An invalid or refused
+local file fails closed for the drop-in only: the managed file still installs, the drop-in is
+left as it is, the problem is named in a warning, and verify fails.
+
+The drop-in widens the allowlist as an administrator, so the file is policy input. Its owner must
+be the current user and no Allow ACE may give write, modify or full control to anyone but the
+current user, SYSTEM and Administrators. It is validated and rendered from one read. Before the
+UAC prompt the command prints the entries the drop-in allows, a line diff against the installed
+drop-in (on resume, against the suspended copy) and `These entries widen the allowlist on this
+machine.` The non-elevated side passes a sha256 for every file it installs. The elevated script
+writes `<file>.new`, re-reads it, requires the hash (and for the drop-in, exactly
+`{"allowedMcpServers": [...]}` with valid one-key entries), then moves it into place. Any failure
+removes `.new` and exits 2. `-DropInSource` must be exactly
+`%LOCALAPPDATA%\setup-dev-win\50-local.json`.
+
+Suspend and resume. `pwsh -File script\mcp.ps1 policy suspend` moves the managed file and the
+drop-in into `%ProgramFiles%\ClaudeCode\suspended\` as `managed-settings.json.<UTC stamp>` and
+`50-local.json.<same stamp>`, one UAC prompt. Claude Code then loads any MCP server. `resume`
+installs the declared render and the local file as it stands, not the moved copies, and removes
+`suspended\`. Any install ends a suspension with a warning, including the dotfiles stage, so a
+later setup run cannot leave the policy off unseen. While suspended, verify fails with
+`Claude Code MCP policy SUSPENDED since <yyyy-MM-ddTHH:mm:ssZ>; run pwsh -File script\mcp.ps1
+policy resume`. There is no resume timer. On Windows, suspending also releases WSL's Claude Code:
+`wslInheritsWindowsSettings` has nothing to inherit, so it falls back to `/etc/claude-code`.
+setup-dev-linux-wsl's `script/mcp policy suspend` covers that one.
+
+Integrity. The elevated script and verify refuse a `%ProgramFiles%\ClaudeCode` or
+`managed-settings.d` that is not owned by SYSTEM, Administrators or TrustedInstaller, or whose ACL grants write,
+modify or full control to anyone but SYSTEM, Administrators and TrustedInstaller, and an
+installed policy file that is a reparse point. Verify also fails, naming them, on any
+`managed-settings.d\*.json` other than `50-local.json`, which could widen the allowlist or turn
+`allowManagedMcpServersOnly` off. This replaces ADR-030's note that verify checks only
+`managed-settings.json`. Test-only overrides that redirect the policy directory or the Claude
+config are ignored by `verify.ps1` and `hardening-check.ps1`; `SETUP_DEV_WIN_MCP_LOCAL` stays
+honoured because it is the operator's.
+
+The command. `pwsh -File script\mcp.ps1 list | versions | repin | install | policy`, logic in
+`script\lib\McpCommand.psm1`, catalogue rules in `script\lib\McpCatalogue.psm1`, install and state
+in `script\lib\ClaudePolicy.psm1`. It refuses to run elevated. `install` refuses an entry the
+installed policy does not allow and names `policy apply`. `repin` rewrites only a version, re-renders,
+restores both files byte for byte on a failure or Ctrl-C, never commits, and prints the same
+change for setup-dev-mac and setup-dev-linux-wsl. The command and `install` run only `claude.exe`:
+a `claude.cmd` or `.bat` first on PATH is refused, because `cmd.exe` re-splits arguments.
+
+Where the validator is stricter than the Mac's, because Windows differs: a program name is
+compared after trailing dots and spaces are trimmed (Win32 drops them, so `npx.cmd.` and `npx `
+launch npx), and without case; URLs are parsed with `[System.Uri]` as well as checked as written, and a URL
+the two read differently is refused; names are matched in full, never with a bare `$`.
+Wording differs from the Mac in two places: `policy verify` prints verify.ps1's two lines, `OK|FAIL
+Claude Code managed policy` and `Claude Code MCP drop-in` (one implementation,
+`Get-ClaudePolicyManagedProblem` and `Get-ClaudePolicyDropInProblem`), and a failed `repin` prints
+the cause and the restore status in one warning, then `repin failed; see the warning above.`
+
+Open: whether Claude Code in WSL reads the Windows `managed-settings.d` is not documented.
+`wslInheritsWindowsSettings` is documented for the file; acceptance checks the drop-in. A server
+used only in WSL goes in the Windows local file (the entries are strings, valid on either side).
+Whether the policy's URL match includes the query string is also not documented, so both
+context7 URLs are listed; acceptance shows which one is needed.
+
+Rejected: a resume timer; a drop-in fed from anywhere other than `%LOCALAPPDATA%\setup-dev-win`.
+
+Acceptance, on Windows: the four operator checks and the Windows-specific ones are open items in
+`TASKS.md`.
