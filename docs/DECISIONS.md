@@ -802,9 +802,10 @@ action, and prints PASS or FAIL with the log path. It never elevates and never p
   group (`Get-LocalGroupMember` fails on a group with an orphaned or Entra ID member). The
   group is Hyper-V administration without a UAC prompt, i.e. a standing grant of
   Hyper-V control to the daily account; that is the trade for no prompt per run.
-- **The image.** Ubuntu's generic `resolute-server-cloudimg-amd64.img`
-  (`https://cloud-images.ubuntu.com/releases/<release>/release/`; the release name comes from
-  `wsl/ubuntu.lock.psd1`), converted to a cached base `base-<sha256>.vhdx` with `qemu-img
+- **The image.** Ubuntu's generic `ubuntu-26.04-server-cloudimg-amd64.img`
+  (`https://cloud-images.ubuntu.com/releases/<codename>/release/`, which names its images by
+  version number; the release comes from `wsl/ubuntu.lock.psd1`; corrected 2026-12-02 from the
+  codename form, which that directory does not list), converted to a cached base `base-<sha256>.vhdx` with `qemu-img
   convert -O vhdx`; each run uses a differencing disk on it, grown to 64 GB. Newest stable, not
   pinned (the latest-stable rule). Ubuntu's Azure VHDs were rejected on vendor documentation:
   they ship `/etc/cloud/cloud.cfg.d/90_dpkg.cfg` with `datasource_list: [ Azure ]`, which makes
