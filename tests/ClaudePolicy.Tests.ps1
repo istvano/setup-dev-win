@@ -793,6 +793,22 @@ Describe 'Set-ClaudePolicy.ps1' {
             (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString "*``[fail``] Refusing to install: *grants write access to *$Sid*"
         }
 
+        It 'refuses a policy directory owned by a user with no write ACE (exit 2) and changes nothing' {
+            Write-Installed
+            Mock Get-PolicyPathSecurity { New-TestSecurity -Owner 'S-1-5-21-1-2-3-1001' -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidUsers; Rights = 'ReadAndExecute' }) }
+            Invoke-WithDropIn | Should-Be 2
+            Assert-Untouched
+            (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] Refusing to install: *is owned by S-1-5-21-1-2-3-1001; only SYSTEM, Administrators or TrustedInstaller may own a policy directory*'
+        }
+
+        It 'refuses to suspend when a policy directory is owned by a user' {
+            Write-Installed
+            Mock Get-PolicyPathSecurity { New-TestSecurity -Owner 'S-1-5-21-1-2-3-1001' -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }) }
+            Invoke-ElevatedMain -Suspend | Should-Be 2
+            Assert-Untouched
+            Test-Path -LiteralPath $script:SuspendedDir | Should-BeFalse
+        }
+
         It 'refuses an installed policy file that is a reparse point (a symbolic link)' {
             New-Item -ItemType Directory -Path $script:PolicyDir -Force | Out-Null
             $real = Join-Path $TestDrive "real-$([guid]::NewGuid().ToString('N')).json"
@@ -922,19 +938,25 @@ Describe 'Set-ClaudePolicy.ps1' {
         (@(Get-PolicyDropInProblem -Text $Text) -join '; ') | Should-BeLikeString "*$Reason*"
     }
 
-    It 'names the same writers as the module for <Name>' -ForEach @(
-        @{ Name = 'the inherited Program Files ACL'; Case = 'clean'; Expected = @() }
-        @{ Name = 'Everyone with Modify'; Case = 'everyone'; Expected = @('S-1-1-0') }
-        @{ Name = 'a user with Write only, and a read-only group'; Case = 'user'; Expected = @('S-1-5-21-1-2-3-1001') }
-        @{ Name = 'a Deny ACE and an inherit-only ACE'; Case = 'ignored'; Expected = @() }
-        @{ Name = 'ChangePermissions and TakeOwnership'; Case = 'owner'; Expected = @('S-1-5-11', 'S-1-5-32-545') }
+    It 'names the same writers and foreign owner as the module for <Name>' -ForEach @(
+        @{ Name = 'the inherited Program Files ACL'; Case = 'clean'; Expected = @(); Owner = @() }
+        @{ Name = 'Everyone with Modify'; Case = 'everyone'; Expected = @('S-1-1-0'); Owner = @() }
+        @{ Name = 'a user with Write only, and a read-only group'; Case = 'user'; Expected = @('S-1-5-21-1-2-3-1001'); Owner = @() }
+        @{ Name = 'a Deny ACE and an inherit-only ACE'; Case = 'ignored'; Expected = @(); Owner = @() }
+        @{ Name = 'ChangePermissions and TakeOwnership'; Case = 'owner'; Expected = @('S-1-5-11', 'S-1-5-32-545'); Owner = @() }
+        @{ Name = 'a user who owns the directory with no write ACE'; Case = 'userowner'; Expected = @(); Owner = @('S-1-5-21-1-2-3-1001') }
+        @{ Name = 'no owner at all'; Case = 'noowner'; Expected = @(); Owner = @('') }
+        @{ Name = 'SYSTEM and TrustedInstaller as owners'; Case = 'system'; Expected = @(); Owner = @() }
     ) {
         $security = switch ($Case) {
             'clean' { New-CleanDirectorySecurity }
-            'everyone' { New-TestSecurity -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidEveryone; Rights = 'Modify' }) }
-            'user' { New-TestSecurity -Rule @(@{ Sid = 'S-1-5-21-1-2-3-1001'; Rights = 'Write' }, @{ Sid = $script:SidUsers; Rights = 'ReadAndExecute' }) }
-            'ignored' { New-TestSecurity -Rule @(@{ Sid = $script:SidEveryone; Rights = 'FullControl'; Type = 'Deny' }, @{ Sid = $script:SidUsers; Rights = 'FullControl'; InheritOnly = $true }) }
-            default { New-TestSecurity -Rule @(@{ Sid = 'S-1-5-32-545'; Rights = 'ChangePermissions' }, @{ Sid = 'S-1-5-11'; Rights = 'TakeOwnership' }) }
+            'everyone' { New-TestSecurity -Owner $script:SidAdmins -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidEveryone; Rights = 'Modify' }) }
+            'user' { New-TestSecurity -Owner $script:SidAdmins -Rule @(@{ Sid = 'S-1-5-21-1-2-3-1001'; Rights = 'Write' }, @{ Sid = $script:SidUsers; Rights = 'ReadAndExecute' }) }
+            'ignored' { New-TestSecurity -Owner $script:SidAdmins -Rule @(@{ Sid = $script:SidEveryone; Rights = 'FullControl'; Type = 'Deny' }, @{ Sid = $script:SidUsers; Rights = 'FullControl'; InheritOnly = $true }) }
+            'owner' { New-TestSecurity -Owner $script:SidAdmins -Rule @(@{ Sid = 'S-1-5-32-545'; Rights = 'ChangePermissions' }, @{ Sid = 'S-1-5-11'; Rights = 'TakeOwnership' }) }
+            'userowner' { New-TestSecurity -Owner 'S-1-5-21-1-2-3-1001' -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidUsers; Rights = 'ReadAndExecute' }) }
+            'noowner' { New-TestSecurity -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }) }
+            default { New-TestSecurity -Owner $script:SidSystem -Rule @(@{ Sid = $script:SidSystem; Rights = 'FullControl' }) }
         }
         $allowed = @($script:SidSystem, $script:SidAdmins, $script:SidTrustedInstaller)
         $fromScript = @(Get-PolicyWriter -Security $security -Allowed $allowed)
@@ -943,6 +965,16 @@ Describe 'Set-ClaudePolicy.ps1' {
             })
         $fromScript | Should-BeCollection $Expected
         $fromModule | Should-BeCollection $Expected
+        $ownerFromScript = @(Get-PolicyForeignOwner -Security $security -Allowed $allowed)
+        $ownerFromModule = @(InModuleScope ClaudePolicy -Parameters @{ Security = $security; Allowed = $allowed } {
+                Get-ClaudePolicyAclForeignOwner -Security $Security -Allowed $Allowed
+            })
+        $ownerFromScript | Should-BeCollection $Owner
+        $ownerFromModule | Should-BeCollection $Owner
+        if ($Case -eq 'system') {
+            $trusted = New-TestSecurity -Owner $script:SidTrustedInstaller -Rule @(@{ Sid = $script:SidTrustedInstaller; Rights = 'FullControl' })
+            @(Get-PolicyForeignOwner -Security $trusted -Allowed $allowed) | Should-BeCollection @()
+        }
     }
 
     It 'canonicalises exactly as the module does (the duplication is kept in step)' -ForEach @(
@@ -1227,8 +1259,14 @@ Describe 'the machine-local MCP file, the drop-in and the suspension' {
 
         It 'names a policy directory another principal may write' {
             Write-TestFile -Path $script:TargetM -Text '{}'
-            Mock -ModuleName ClaudePolicy Get-ClaudePolicyPathSecurity { New-TestSecurity -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidEveryone; Rights = 'Modify' }) }
+            Mock -ModuleName ClaudePolicy Get-ClaudePolicyPathSecurity { New-TestSecurity -Owner $script:SidAdmins -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }, @{ Sid = $script:SidEveryone; Rights = 'Modify' }) }
             @(Get-ClaudePolicyIntegrityProblem) | Should-BeCollection @("$($script:PolicyDirM) grants write access to Everyone (S-1-1-0); only SYSTEM, Administrators and TrustedInstaller may write there")
+        }
+
+        It 'names a policy directory owned by a user, though no ACE lets that user write' {
+            Write-TestFile -Path $script:TargetM -Text '{}'
+            Mock -ModuleName ClaudePolicy Get-ClaudePolicyPathSecurity { New-TestSecurity -Owner 'S-1-5-21-1-2-3-1001' -Rule @(@{ Sid = $script:SidAdmins; Rights = 'FullControl' }) }
+            @(Get-ClaudePolicyIntegrityProblem) | Should-BeCollection @("$($script:PolicyDirM) is owned by S-1-5-21-1-2-3-1001; only SYSTEM, Administrators or TrustedInstaller may own a policy directory")
         }
 
         It 'names an installed policy file that is a reparse point (a symbolic link)' {
@@ -1523,5 +1561,60 @@ Describe 'Install-ClaudePolicy through Set-ClaudePolicy.ps1' {
         Get-ClaudePolicyState | Should-Be 'matches'
         Get-ClaudePolicyDropInState -Expected $script:E2eRender | Should-Be 'matches'
         Test-ClaudePolicySuspended | Should-BeFalse
+    }
+}
+
+Describe 'the real ACL of a policy directory' {
+    # Unmocked: Get-ClaudePolicyPathSecurity and Get-PolicyPathSecurity read a TestDrive
+    # directory whose ACL is set with Set-Acl, so the real read runs in CI. Only the target path
+    # is redirected, on both sides.
+    BeforeAll {
+        $env:SETUP_DEV_WIN_NO_MAIN = '1'
+        . (Join-Path $script:Root 'script/elevated/Set-ClaudePolicy.ps1')
+        $script:Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $principal = [System.Security.Principal.WindowsPrincipal]::new([System.Security.Principal.WindowsIdentity]::GetCurrent())
+        $script:Elevated = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    AfterAll { Remove-Item Env:\SETUP_DEV_WIN_NO_MAIN -ErrorAction SilentlyContinue }
+
+    BeforeEach {
+        $script:RealDir = Join-Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) 'ClaudeCode'
+        New-Item -ItemType Directory -Path $script:RealDir | Out-Null
+        $target = Join-Path $script:RealDir 'managed-settings.json'
+        Mock Get-PolicyTargetPath ({ $target }.GetNewClosure())
+        Mock -ModuleName ClaudePolicy Get-ClaudePolicyTargetPath ({ $target }.GetNewClosure())
+        Mock Write-Host {}
+        function script:Set-RealDirectoryAcl {
+            # Only SYSTEM and Administrators may write; the owner is -Owner.
+            param([Parameter(Mandatory)][string]$Owner)
+            $acl = New-TestSecurity -Owner $Owner -Rule @(@{ Sid = $script:SidSystem; Rights = 'FullControl' }, @{ Sid = $script:SidAdmins; Rights = 'FullControl' })
+            $acl.SetAccessRuleProtection($true, $false)
+            Set-Acl -LiteralPath $script:RealDir -AclObject $acl
+            (Get-Acl -LiteralPath $script:RealDir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value | Should-Be $Owner
+        }
+    }
+
+    It 'refuses a directory the runner''s own account owns, though no ACE lets it write' {
+        if ($script:Me -in $script:SidSystem, $script:SidAdmins) {
+            Set-ItResult -Skipped -Because 'the runner account is itself an allowed owner'
+            return
+        }
+        Set-RealDirectoryAcl -Owner $script:Me
+        $expected = "$($script:RealDir) is owned by *$($script:Me)*; only SYSTEM, Administrators or TrustedInstaller may own a policy directory"
+        $fromModule = @(Get-ClaudePolicyIntegrityProblem)
+        $fromScript = @(Get-PolicyIntegrityProblem)
+        $fromModule.Count | Should-Be 1
+        $fromModule[0] | Should-BeLikeString $expected
+        $fromScript | Should-BeCollection $fromModule
+    }
+
+    It 'accepts a directory Administrators own (needs an elevated runner)' {
+        if (-not $script:Elevated) {
+            Set-ItResult -Skipped -Because 'only an elevated process can make Administrators the owner'
+            return
+        }
+        Set-RealDirectoryAcl -Owner $script:SidAdmins
+        @(Get-ClaudePolicyIntegrityProblem) | Should-BeCollection @()
+        @(Get-PolicyIntegrityProblem) | Should-BeCollection @()
     }
 }

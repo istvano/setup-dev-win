@@ -21,7 +21,8 @@
     serverUrl (no wildcard, no userinfo, a numeric port, the scheme literally http or https,
     http only to loopback with a port). %ProgramFiles%\ClaudeCode and managed-settings.d must
     be plain directories that grant write, modify or full control to no one but SYSTEM,
-    Administrators and TrustedInstaller, and the installed files must not be reparse points.
+    Administrators and TrustedInstaller and are owned by one of them, and the installed files
+    must not be reparse points.
     Anything else is refused (exit 2) before anything is written. These checks guard against
     caller mistakes and a changed file; the trust boundary is the checkout's integrity plus
     UAC consent (ADR-030, ADR-004).
@@ -496,7 +497,8 @@ function Format-PolicySid {
     # Copy of Format-ClaudePolicySid in ClaudePolicy.psm1: "NAME (SID)" when it translates.
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Sid)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Sid)
+    if (-not $Sid) { return 'nobody' }
     try {
         $name = ([System.Security.Principal.SecurityIdentifier]::new($Sid)).Translate([System.Security.Principal.NTAccount]).Value
         return "$name ($Sid)"
@@ -504,6 +506,22 @@ function Format-PolicySid {
     catch {
         return $Sid
     }
+}
+
+function Get-PolicyForeignOwner {
+    # Copy of Get-ClaudePolicyAclForeignOwner in ClaudePolicy.psm1 (keep the two in step): the
+    # owner's SID when it is not one of -Allowed ('' when there is no owner), else nothing. An
+    # owner holds WRITE_DAC without any ACE, so it could grant itself write.
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]$Security,
+        [Parameter(Mandatory)][string[]]$Allowed
+    )
+    $owner = $Security.GetOwner([System.Security.Principal.SecurityIdentifier])
+    $sid = if ($null -ne $owner) { [string]$owner.Value } else { '' }
+    if ($sid -and $Allowed -contains $sid) { return [string[]]@() }
+    return [string[]]@($sid)
 }
 
 function Get-PolicyWriter {
@@ -529,9 +547,10 @@ function Get-PolicyWriter {
 }
 
 function Get-PolicyIntegrityProblem {
-    # Problems that stop any change: a policy directory that is a reparse point or that
-    # someone other than SYSTEM, Administrators and TrustedInstaller may write (they could
-    # swap a staged file or add a drop-in), and an installed policy file that is a reparse
+    # Problems that stop any change: a policy directory that is a reparse point, that someone
+    # other than SYSTEM, Administrators and TrustedInstaller owns (an owner can grant itself
+    # write without any ACE) or may write (they could swap a staged file between its check and
+    # its move, or add a drop-in), and an installed policy file that is a reparse
     # point. What does not exist is not checked. ClaudePolicy.psm1's
     # Get-ClaudePolicyIntegrityProblem reports the same for verify.
     [CmdletBinding()]
@@ -546,7 +565,11 @@ function Get-PolicyIntegrityProblem {
             $problems.Add("$path is a reparse point (a link); the policy directory must be a plain directory")
             continue
         }
-        $writers = @(Get-PolicyWriter -Security (Get-PolicyPathSecurity -Path $path) -Allowed $script:ElevatedDirectoryWriters)
+        $security = Get-PolicyPathSecurity -Path $path
+        foreach ($owner in @(Get-PolicyForeignOwner -Security $security -Allowed $script:ElevatedDirectoryWriters)) {
+            $problems.Add("$path is owned by $(Format-PolicySid -Sid $owner); only SYSTEM, Administrators or TrustedInstaller may own a policy directory")
+        }
+        $writers = @(Get-PolicyWriter -Security $security -Allowed $script:ElevatedDirectoryWriters)
         if ($writers.Count -gt 0) {
             $names = @($writers | ForEach-Object { Format-PolicySid -Sid $_ })
             $problems.Add("$path grants write access to $($names -join ', '); only SYSTEM, Administrators and TrustedInstaller may write there")

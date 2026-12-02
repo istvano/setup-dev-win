@@ -404,6 +404,23 @@ function Get-ClaudePolicyAclWriter {
     return [string[]]@($found)
 }
 
+function Get-ClaudePolicyAclForeignOwner {
+    # Internal. The owner's SID when it is not one of -Allowed ('' when there is no owner), else
+    # nothing. An owner holds READ_CONTROL and WRITE_DAC without any ACE, so an owner that is not
+    # allowed to write can grant itself write. Set-ClaudePolicy.ps1 carries a copy
+    # (Get-PolicyForeignOwner); a test asserts the two agree.
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]$Security,
+        [Parameter(Mandatory)][string[]]$Allowed
+    )
+    $owner = $Security.GetOwner([System.Security.Principal.SecurityIdentifier])
+    $sid = if ($null -ne $owner) { [string]$owner.Value } else { '' }
+    if ($sid -and $Allowed -contains $sid) { return [string[]]@() }
+    return [string[]]@($sid)
+}
+
 function Get-ClaudePolicyLocalAclProblem {
     # Internal. Why the machine-local file's security refuses it: its servers are installed by
     # an administrator, so it must be the current user's alone. Owner the current user; no
@@ -619,8 +636,9 @@ function Get-ClaudePolicyIntegrityProblem {
         Problems with the installed policy's directories and files.
     .DESCRIPTION
         %ProgramFiles%\ClaudeCode and managed-settings.d must be plain directories (not reparse
-        points) that grant write, modify or full control to no one but SYSTEM, Administrators
-        and TrustedInstaller: a writer there could replace the policy or add a drop-in. The
+        points), owned by SYSTEM, Administrators or TrustedInstaller (an owner can grant itself
+        write without any ACE), that grant write, modify or full control to no one but those
+        three: a writer there could replace the policy or add a drop-in. The
         installed managed-settings.json and 50-local.json must not be reparse points. What does
         not exist is not checked. Set-ClaudePolicy.ps1 refuses the same things before it
         installs; a test asserts the two agree.
@@ -638,7 +656,11 @@ function Get-ClaudePolicyIntegrityProblem {
             $problems.Add("$path is a reparse point (a link); the policy directory must be a plain directory")
             continue
         }
-        $writers = @(Get-ClaudePolicyAclWriter -Security (Get-ClaudePolicyPathSecurity -Path $path) -Allowed $allowed |
+        $security = Get-ClaudePolicyPathSecurity -Path $path
+        foreach ($owner in @(Get-ClaudePolicyAclForeignOwner -Security $security -Allowed $allowed)) {
+            $problems.Add("$path is owned by $(Format-ClaudePolicySid -Sid $owner); only SYSTEM, Administrators or TrustedInstaller may own a policy directory")
+        }
+        $writers = @(Get-ClaudePolicyAclWriter -Security $security -Allowed $allowed |
                 ForEach-Object { Format-ClaudePolicySid -Sid $_ })
         if ($writers.Count -gt 0) {
             $problems.Add("$path grants write access to $($writers -join ', '); only SYSTEM, Administrators and TrustedInstaller may write there")
