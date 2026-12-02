@@ -860,7 +860,8 @@ function Install-ClaudePolicy {
         Installs the declared policy and the machine-local drop-in, with one elevated call.
     .DESCRIPTION
         The one path the dotfiles stage and pwsh -File script\mcp.ps1 policy apply|resume share.
-        It reads mcp\managed-settings.json once, validates it and hashes those bytes; reads the
+        It reads mcp\managed-settings.json once, validates it, requires it to be byte for byte
+        the render of mcp\catalogue.json (Get-McpRenderProblem) and hashes those bytes; reads the
         machine-local file once (Read-ClaudePolicyLocal), renders the drop-in to
         %LOCALAPPDATA%\setup-dev-win\50-local.json and hashes it. A local file that is refused
         is named in a warning and nothing local is installed or removed; the managed policy
@@ -869,8 +870,9 @@ function Install-ClaudePolicy {
         -SourceSha256, -DropInSource and -DropInSha256 (a drop-in to install) or -RemoveDropIn
         (an installed drop-in no local file declares), and -Resume while suspended: any
         install ends a suspension. Nothing is elevated when everything already matches.
-        Throws when the declared policy is invalid, when -Resume is given and the policy is
-        not suspended, and when the elevated call throws (for example, UAC declined).
+        Throws when the declared policy is invalid or is not the catalogue's render, when
+        -Resume is given and the policy is not suspended, and when the elevated call throws
+        (for example, UAC declined).
     .PARAMETER Resume
         Require a suspension to end (pwsh -File script\mcp.ps1 policy resume).
     .OUTPUTS
@@ -896,6 +898,14 @@ function Install-ClaudePolicy {
     if ($policy -isnot [hashtable]) { throw 'mcp\managed-settings.json is not a valid JSON object.' }
     $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
     if ($problems.Count -gt 0) { throw "mcp\managed-settings.json is invalid ($($problems -join '; '))." }
+    # Entry rules are not enough: an entry added to the render but not to the catalogue would be
+    # installed as administrator and never listed. The same check repin runs.
+    $catalogue = Get-ClaudePolicyCataloguePath
+    if (-not (Test-Path -LiteralPath $catalogue -PathType Leaf)) { throw "The MCP catalogue file is missing: $catalogue" }
+    $problems = @(Get-McpRenderProblem -CatalogueBytes ([System.IO.File]::ReadAllBytes($catalogue)) -DeclaredBytes $bytes)
+    if ($problems.Count -gt 0) {
+        throw "mcp\managed-settings.json is not the render of mcp\catalogue.json, so nothing was installed ($($problems -join '; ')). Re-render it as docs\OPERATIONS.md shows (Approve a new server), run pwsh -File script\test.ps1, and commit both files."
+    }
     $sourceSha = Get-ClaudePolicySha256 -Bytes $bytes
 
     $state = Get-ClaudePolicyState

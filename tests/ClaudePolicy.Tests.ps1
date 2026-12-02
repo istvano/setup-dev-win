@@ -1070,8 +1070,10 @@ Describe 'the machine-local MCP file, the drop-in and the suspension' {
             New-Item -ItemType Directory -Path $script:Base | Out-Null
             $script:CatalogueM = Join-Path $script:Base 'catalogue.json'
             [System.IO.File]::WriteAllText($script:CatalogueM, "[`n  { `"name`": `"reserved-one`", `"source`": `"user`", `"command`": [`"uvx`", `"reserved-one@1.0.0`"] }`n]`n")
+            # The declared policy is the render of this catalogue, as Install-ClaudePolicy requires.
             $script:DeclaredM = Join-Path $script:Base 'managed-settings.json'
-            Copy-Item -LiteralPath $script:Declared -Destination $script:DeclaredM
+            $render = InModuleScope ClaudePolicy -Parameters @{ Path = $script:CatalogueM } { ConvertTo-McpPolicyText -Entries @(Read-McpCatalogue -Path $Path) }
+            [System.IO.File]::WriteAllText($script:DeclaredM, $render)
             $script:LocalM = Join-Path $script:Base 'mcp-local.json'
             $script:SavedLocal = $env:SETUP_DEV_WIN_MCP_LOCAL
             $env:SETUP_DEV_WIN_MCP_LOCAL = $script:LocalM
@@ -1452,6 +1454,27 @@ Describe 'the machine-local MCP file, the drop-in and the suspension' {
             $policy.allowedMcpServers += @{ serverName = 'github' }
             [System.IO.File]::WriteAllText($script:DeclaredM, (ConvertTo-Json -InputObject $policy -Depth 10))
             { Install-ClaudePolicy } | Should-Throw -ExceptionMessage '*mcp\managed-settings.json is invalid*serverName*'
+            Should-NotInvoke -ModuleName ClaudePolicy -CommandName Invoke-ElevatedScript
+        }
+
+        It 'refuses a declared policy with an entry the catalogue does not have, before any elevation' {
+            # A well-formed pinned entry passes every entry rule, but it is not in the catalogue.
+            $text = [System.IO.File]::ReadAllText($script:DeclaredM).Replace("  `"allowedMcpServers`": [`n", "  `"allowedMcpServers`": [`n    { `"serverCommand`": [`"npx`", `"-y`", `"something@1.0.0`"] },`n")
+            [System.IO.File]::WriteAllText($script:DeclaredM, $text)
+            @(Test-ClaudePolicyCatalogue -Policy (Read-ClaudePolicy -Path $script:DeclaredM)) | Should-BeCollection @()
+            { Install-ClaudePolicy } | Should-Throw -ExceptionMessage '*mcp\managed-settings.json is not the render of mcp\catalogue.json, so nothing was installed*Re-render it*'
+            Should-NotInvoke -ModuleName ClaudePolicy -CommandName Invoke-ElevatedScript
+        }
+
+        It 'refuses a catalogue that moved on without a new render, before any elevation' {
+            [System.IO.File]::WriteAllText($script:CatalogueM, [System.IO.File]::ReadAllText($script:CatalogueM).Replace('reserved-one@1.0.0', 'reserved-one@1.0.1'))
+            { Install-ClaudePolicy } | Should-Throw -ExceptionMessage '*not the render of mcp\catalogue.json*'
+            Should-NotInvoke -ModuleName ClaudePolicy -CommandName Invoke-ElevatedScript
+        }
+
+        It 'refuses an invalid catalogue, naming it, before any elevation' {
+            [System.IO.File]::WriteAllText($script:CatalogueM, "[`n  { `"name`": `"reserved-one`", `"source`": `"user`", `"command`": [`"cmd`", `"/c`", `"npx`", `"x`"] }`n]`n")
+            { Install-ClaudePolicy } | Should-Throw -ExceptionMessage '*mcp\catalogue.json: reserved-one: cmd is a shell*'
             Should-NotInvoke -ModuleName ClaudePolicy -CommandName Invoke-ElevatedScript
         }
 

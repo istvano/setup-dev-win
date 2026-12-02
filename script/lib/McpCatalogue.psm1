@@ -664,6 +664,44 @@ function ConvertTo-McpPolicyText {
     return ($lines -join "`n") + "`n"
 }
 
+function Get-McpRenderProblem {
+    <#
+    .SYNOPSIS
+        Is the declared policy the render of the catalogue?
+    .DESCRIPTION
+        The catalogue bytes must parse and pass Test-McpCatalogue, and the declared bytes must
+        be byte for byte ConvertTo-McpPolicyText of its entries (UTF-8, no BOM). The one
+        render check: Install-ClaudePolicy runs it before anything is elevated, and repin runs
+        it before it reports success. setup-dev-mac refuses the same drift at apply time.
+    .PARAMETER CatalogueBytes
+        The bytes of mcp\catalogue.json.
+    .PARAMETER DeclaredBytes
+        The bytes of mcp\managed-settings.json, as the caller read them.
+    .OUTPUTS
+        [string[]] The problems; empty when the declared policy is the render.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$CatalogueBytes,
+        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$DeclaredBytes
+    )
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    try {
+        $entries = @(ConvertFrom-McpCatalogueJson -Text $utf8.GetString($CatalogueBytes) -Label 'mcp\catalogue.json')
+    }
+    catch {
+        return @($_.Exception.Message)
+    }
+    $problems = @(Test-McpCatalogue -Entries $entries | ForEach-Object { "mcp\catalogue.json: $_" })
+    if ($problems.Count -gt 0) { return $problems }
+    $render = $utf8.GetBytes((ConvertTo-McpPolicyText -Entries $entries))
+    if ([Convert]::ToHexString($DeclaredBytes) -cne [Convert]::ToHexString($render)) {
+        return @('mcp\managed-settings.json is not the render of mcp\catalogue.json')
+    }
+    return @()
+}
+
 function ConvertTo-McpDropInText {
     <#
     .SYNOPSIS
@@ -832,4 +870,4 @@ function Set-McpCatalogueVersion {
     }
 }
 
-Export-ModuleMember -Function Read-McpCatalogue, ConvertFrom-McpCatalogueJson, Test-McpCatalogue, Get-McpUrlProblem, Get-McpCommandProblem, ConvertTo-McpPolicyText, ConvertTo-McpDropInText, ConvertTo-McpCatalogueText, Get-McpCatalogueRow, Set-McpCatalogueVersion
+Export-ModuleMember -Function Read-McpCatalogue, ConvertFrom-McpCatalogueJson, Test-McpCatalogue, Get-McpUrlProblem, Get-McpCommandProblem, ConvertTo-McpPolicyText, Get-McpRenderProblem, ConvertTo-McpDropInText, ConvertTo-McpCatalogueText, Get-McpCatalogueRow, Set-McpCatalogueVersion

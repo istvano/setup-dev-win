@@ -418,7 +418,8 @@ function Show-McpVersion {
 function Test-McpDeclaredFile {
     # Internal, mockable. The policy checks a repin must pass before it reports success: the
     # catalogue is valid and byte for byte its canonical text, and the render is byte for byte
-    # the catalogue's render and passes the policy rules. Returns the problems.
+    # the catalogue's render (Get-McpRenderProblem, the check Install-ClaudePolicy also runs)
+    # and passes the policy rules. Returns the problems.
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
@@ -441,10 +442,7 @@ function Test-McpDeclaredFile {
     if ([Convert]::ToHexString($catalogueBytes) -cne [Convert]::ToHexString($canonical)) {
         $problems.Add('mcp\catalogue.json is not in the canonical formatting (one entry per line, LF, no BOM)')
     }
-    $render = $utf8.GetBytes((ConvertTo-McpPolicyText -Entries $entries))
-    if ([Convert]::ToHexString($declaredBytes) -cne [Convert]::ToHexString($render)) {
-        $problems.Add('mcp\managed-settings.json is not the render of mcp\catalogue.json')
-    }
+    foreach ($problem in @(Get-McpRenderProblem -CatalogueBytes $catalogueBytes -DeclaredBytes $declaredBytes)) { $problems.Add($problem) }
     try {
         $policy = ConvertFrom-Json -InputObject $utf8.GetString($declaredBytes) -AsHashtable -NoEnumerate
     }
