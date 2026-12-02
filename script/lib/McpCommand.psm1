@@ -539,21 +539,21 @@ function Update-McpCataloguePin {
                 $removed = $false
             }
         }
-        # Output last.
-        if (-not $done -and -not $failure) {
-            if ($restored) {
-                Write-Warn 'Interrupted. Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed.'
+        # Output last, after the files and the backup are dealt with: if writing throws here
+        # (as it can while a pipeline stops), nothing is left half done.
+        if (-not $done) {
+            $status = if ($restored) {
+                'Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed.'
             }
             else {
-                Write-Warn "Interrupted. mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
+                "mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
             }
+            $cause = if ($failure) { $failure } else { 'Interrupted.' }
+            Write-Warn "$cause $status"
         }
     }
     if (($done -or $restored) -and -not $removed) { Write-Warn "The backup $backup could not be removed; delete it by hand." }
-    if ($restored) { throw "$failure Both mcp\catalogue.json and mcp\managed-settings.json were restored; nothing was changed." }
-    if (-not $done) {
-        throw "$failure mcp\catalogue.json and mcp\managed-settings.json could not be restored; the originals are in $backup (copy both back into mcp\ by hand)."
-    }
+    if (-not $done) { throw 'repin failed; see the warning above.' }
 }
 
 function Invoke-McpRepin {
