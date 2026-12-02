@@ -224,14 +224,6 @@ Describe 'Get-TestVmBaseImage' {
         @(Get-ChildItem -LiteralPath $script:Cache -Filter '*.partial').Count | Should -Be 0
     }
 
-    It 'does not require qemu-img when the base is already cached' {
-        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
-        Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
-        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Not -Throw
-    }
-}
-
-Describe 'Convert-TestVmImage' {
     It 'makes the converted partial dense before it becomes the base' {
         Mock -ModuleName TestVmImage Copy-TestVmDenseFile {}
         $script:BaseOut = Get-TestVmBaseImage -CacheDir $script:Cache
@@ -247,6 +239,14 @@ Describe 'Convert-TestVmImage' {
         Should -Invoke -ModuleName TestVmImage Copy-TestVmDenseFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:BaseOut }
     }
 
+    It 'does not require qemu-img when the base is already cached' {
+        Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
+        Mock -ModuleName TestVmImage Get-QemuImgPath { $null }
+        { Get-TestVmBaseImage -CacheDir $script:Cache } | Should -Not -Throw
+    }
+}
+
+Describe 'Convert-TestVmImage' {
     It 'runs qemu-img convert to a dynamic vhdx' -Skip:(-not $IsWindows) {
         $dir = New-Dir
         New-Item -ItemType Directory -Path $dir | Out-Null
