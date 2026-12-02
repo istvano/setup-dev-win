@@ -83,6 +83,30 @@ function Convert-TestVmImage {
     & $qemu convert -O vhdx -o subformat=dynamic $Source $Destination
 }
 
+function Copy-TestVmDenseFile {
+    # Internal (mockable). Hyper-V refuses a sparse VHDX as a differencing disk's parent
+    # ("must not be sparse", 0xC03A001A), and qemu-img writes its output sparse on
+    # Windows (seen on hardware, 2026-12-02). When Path is sparse, its bytes are streamed
+    # into a new file, which is never sparse unless asked and gets every byte written,
+    # and that file replaces Path. A file that is not sparse is left untouched.
+    param([Parameter(Mandatory)][string]$Path)
+    $attributes = (Get-Item -LiteralPath $Path).Attributes
+    if (-not ($attributes -band [System.IO.FileAttributes]::SparseFile)) { return }
+    Write-Info 'Writing a non-sparse copy of the base image (Hyper-V refuses a sparse parent disk)'
+    $dense = "$Path.$([guid]::NewGuid().ToString('N')).dense"
+    try {
+        $source = [System.IO.File]::OpenRead($Path)
+        try {
+            $target = [System.IO.File]::Open($dense, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            try { $source.CopyTo($target, 4MB) }
+            finally { $target.Dispose() }
+        }
+        finally { $source.Dispose() }
+        Move-Item -LiteralPath $dense -Destination $Path -Force
+    }
+    finally { Remove-Item -LiteralPath $dense -Force -ErrorAction SilentlyContinue }
+}
+
 function Get-TestVmBaseImage {
     <#
     .SYNOPSIS
@@ -130,7 +154,11 @@ function Get-TestVmBaseImage {
     if (-not (Test-Path -LiteralPath $CacheDir)) { New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null }
     $CacheDir = [System.IO.Path]::GetFullPath($CacheDir)
     $base = Join-Path $CacheDir "base-$expected.vhdx"
-    if (Test-Path -LiteralPath $base) { return $base }
+    if (Test-Path -LiteralPath $base) {
+        # A base cached before Copy-TestVmDenseFile existed may still be sparse.
+        Copy-TestVmDenseFile -Path $base
+        return $base
+    }
 
     if (-not (Get-QemuImgPath)) { throw 'qemu-img.exe was not found. Install the lab profile (QEMU), then retry.' }
 
@@ -146,6 +174,7 @@ function Get-TestVmBaseImage {
         if ($actual -ne $expected) { throw "SHA256 mismatch for ${imageName}: expected $expected, got $actual" }
         Write-Info 'Converting the image to VHDX'
         Convert-TestVmImage -Source $image -Destination $partial
+        Copy-TestVmDenseFile -Path $partial
         # Another run may have finished the same base meanwhile, and its VM may hold it open.
         if (-not (Test-Path -LiteralPath $base)) { Move-Item -LiteralPath $partial -Destination $base }
     }
