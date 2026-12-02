@@ -80,6 +80,49 @@ function Get-McpRefusedCase {
         @{ Name = 'a tab in an argument'; Kind = 'command'; Value = @('npx', '-y', "foo@1.0.0`t"); Reason = 'printable' }
         @{ Name = 'an empty argument'; Kind = 'command'; Value = @('server', ''); Reason = 'non-empty list of non-empty strings' }
         @{ Name = 'a command that is a string'; Kind = 'command'; Value = 'npx -y foo@1.0.0'; Reason = 'non-empty list of non-empty strings' }
+        # A shell runs a string the policy cannot check, whatever it wraps (final review I2).
+        @{ Name = 'cmd /c npx'; Kind = 'command'; Value = @('cmd', '/c', 'npx', '-y', 'pkg'); Reason = 'cmd is a shell, which runs a string the policy cannot check' }
+        @{ Name = 'cmd /c with a pinned npx'; Kind = 'command'; Value = @('cmd', '/c', 'npx', '-y', 'pkg@1.0.0'); Reason = 'cmd is a shell' }
+        @{ Name = 'CMD.EXE by its full path'; Kind = 'command'; Value = @('C:\Windows\System32\CMD.EXE', '/c', 'npx', 'pkg'); Reason = 'CMD is a shell' }
+        @{ Name = 'cmd.exe with a trailing dot'; Kind = 'command'; Value = @('cmd.exe.', '/c', 'npx', 'pkg'); Reason = 'cmd is a shell' }
+        @{ Name = 'powershell -Command'; Kind = 'command'; Value = @('powershell.exe', '-Command', 'npx pkg'); Reason = 'powershell is a shell' }
+        @{ Name = 'pwsh -c'; Kind = 'command'; Value = @('pwsh', '-c', 'npx pkg'); Reason = 'pwsh is a shell' }
+        @{ Name = 'sh -c'; Kind = 'command'; Value = @('sh', '-c', 'npx pkg'); Reason = 'sh is a shell' }
+        @{ Name = 'bash -c'; Kind = 'command'; Value = @('/bin/bash', '-c', 'npx pkg'); Reason = 'bash is a shell' }
+        @{ Name = 'zsh -c'; Kind = 'command'; Value = @('zsh', '-c', 'npx pkg'); Reason = 'zsh is a shell' }
+        # Two-word resolvers: the package spec after the subcommand is checked like npx's.
+        @{ Name = 'npm exec unpinned'; Kind = 'command'; Value = @('npm', 'exec', 'pkg'); Reason = "npm exec package 'pkg' is unpinned" }
+        @{ Name = 'npm x unpinned'; Kind = 'command'; Value = @('npm', 'x', '-y', 'pkg'); Reason = "npm x package 'pkg' is unpinned" }
+        @{ Name = 'npm exe (an abbreviation of exec) unpinned'; Kind = 'command'; Value = @('npm.cmd', 'exe', 'pkg'); Reason = "npm exe package 'pkg' is unpinned" }
+        @{ Name = 'NPM EXEC in capitals'; Kind = 'command'; Value = @('NPM', 'EXEC', 'pkg'); Reason = "package 'pkg' is unpinned" }
+        @{ Name = 'npm exec --registry'; Kind = 'command'; Value = @('npm', 'exec', '--registry=https://evil.example', 'pkg@1.0.0'); Reason = "npm exec flag --registry $flagRule" }
+        @{ Name = 'npm exec --package unpinned'; Kind = 'command'; Value = @('npm', 'exec', '--package=evil', 'safe@1.0.0'); Reason = "npm exec --package 'evil' is unpinned" }
+        @{ Name = 'a flag before the npm subcommand'; Kind = 'command'; Value = @('npm', '--yes', 'exec', 'pkg@1.0.0'); Reason = 'npm flag --yes is not allowed before the subcommand; name the subcommand first' }
+        @{ Name = 'pnpm dlx unpinned'; Kind = 'command'; Value = @('pnpm', 'dlx', 'pkg'); Reason = "pnpm dlx package 'pkg' is unpinned" }
+        @{ Name = 'yarn dlx unpinned'; Kind = 'command'; Value = @('yarn', 'dlx', 'pkg'); Reason = "yarn dlx package 'pkg' is unpinned" }
+        @{ Name = 'bun x unpinned'; Kind = 'command'; Value = @('bun', 'x', 'pkg'); Reason = "bun x package 'pkg' is unpinned" }
+        @{ Name = 'uv tool run unpinned'; Kind = 'command'; Value = @('uv', 'tool', 'run', 'pkg'); Reason = "uv tool run package 'pkg' is unpinned" }
+        @{ Name = 'uv tool uvx unpinned'; Kind = 'command'; Value = @('uv', 'tool', 'uvx', 'pkg'); Reason = "uv tool uvx package 'pkg' is unpinned" }
+        @{ Name = 'uv tool run --with'; Kind = 'command'; Value = @('uv', 'tool', 'run', '--with', 'evil', 'pkg@1.0'); Reason = "uv tool run flag --with $flagRule" }
+        @{ Name = 'a flag between uv tool and run'; Kind = 'command'; Value = @('uv', 'tool', '--offline', 'run', 'pkg'); Reason = 'uv flag --offline is not allowed before the subcommand' }
+        @{ Name = 'a flag before uv tool run'; Kind = 'command'; Value = @('uv', '--offline', 'tool', 'run', 'pkg'); Reason = 'uv flag --offline is not allowed before the subcommand' }
+        @{ Name = 'pipx run unpinned'; Kind = 'command'; Value = @('pipx', 'run', 'pkg'); Reason = "pipx run package 'pkg' is unpinned" }
+        # Claude Code expands `${VAR} in policy entries before it matches them.
+        @{ Name = 'an expansion in the package spec'; Kind = 'command'; Value = @('npx', '-y', '${PKG}@1.0.0'); Reason = 'must not contain ${' }
+        @{ Name = 'an expansion as the program'; Kind = 'command'; Value = @('${TOOL}'); Reason = 'must not contain ${' }
+        @{ Name = 'an expansion with a default'; Kind = 'command'; Value = @('server.exe', '--config=${CONFIG:-C:\x.json}'); Reason = 'must not contain ${' }
+        @{ Name = 'an expansion in the host'; Kind = 'url'; Value = 'https://${MCP_HOST}/mcp'; Reason = 'must not contain ${' }
+        @{ Name = 'an expansion in the path'; Kind = 'url'; Value = 'https://mcp.example.com/${MCP_PATH}'; Reason = 'must not contain ${' }
+        # npm reads a partial version as a range: an npm-registry resolver needs x.y.z.
+        @{ Name = 'npx with a major version only'; Kind = 'command'; Value = @('npx', '-y', 'pkg@1'); Reason = "npx package 'pkg@1' needs a full version (x.y.z); npm reads a partial version as a range" }
+        @{ Name = 'npx with 1.x'; Kind = 'command'; Value = @('npx', '-y', 'pkg@1.x'); Reason = "npx package 'pkg@1.x' needs a full version (x.y.z)" }
+        @{ Name = 'npx with major.minor'; Kind = 'command'; Value = @('npx', 'pkg@1.2'); Reason = "npx package 'pkg@1.2' needs a full version (x.y.z)" }
+        @{ Name = 'npx with a scoped major.minor'; Kind = 'command'; Value = @('npx', '-y', '@scope/pkg@1.2'); Reason = "npx package '@scope/pkg@1.2' needs a full version (x.y.z)" }
+        @{ Name = 'npx with 1.2.x'; Kind = 'command'; Value = @('npx', '-y', 'pkg@1.2.x'); Reason = 'needs a full version (x.y.z)' }
+        @{ Name = 'npx --package with a partial version'; Kind = 'command'; Value = @('npx', '--package=evil@1', 'safe@1.0.0'); Reason = "npx --package 'evil@1' needs a full version (x.y.z)" }
+        @{ Name = 'bunx with a partial version'; Kind = 'command'; Value = @('bunx', 'pkg@1.2'); Reason = "bunx package 'pkg@1.2' needs a full version (x.y.z)" }
+        @{ Name = 'npm exec with a partial version'; Kind = 'command'; Value = @('npm', 'exec', 'pkg@1'); Reason = "npm exec package 'pkg@1' needs a full version (x.y.z)" }
+        @{ Name = 'pnpm dlx with a partial version'; Kind = 'command'; Value = @('pnpm', 'dlx', 'pkg@1.x'); Reason = "pnpm dlx package 'pkg@1.x' needs a full version (x.y.z)" }
     )
 }
 
@@ -94,7 +137,7 @@ function Get-McpAcceptedCase {
     [OutputType([hashtable[]])]
     param()
     @(
-        @{ Name = 'a pinned --package value'; Kind = 'command'; Value = @('npx', '-y', '--package=evil@1.0', 'safe@1.0') }
+        @{ Name = 'a pinned --package value'; Kind = 'command'; Value = @('npx', '-y', '--package=evil@1.0.0', 'safe@1.0.0') }
         @{ Name = 'a pinned scoped --package value'; Kind = 'command'; Value = @('npx', '-y', '--package=@scope/x@1.2.3', 'x@1.0.0') }
         @{ Name = 'allowed flags before, server flags after'; Kind = 'command'; Value = @('npx', '--yes', '-q', 'pkg@1.0.0', '--port', '3000') }
         @{ Name = 'resolver flags after the spec belong to the server'; Kind = 'command'; Value = @('npx', '-y', '@scope/foo@1.2.3', '--flag', '--registry', 'https://after.spec') }
@@ -102,6 +145,20 @@ function Get-McpAcceptedCase {
         @{ Name = 'a pinned --from='; Kind = 'command'; Value = @('uvx', '--from=qux@3.0', 'qux-cli@3.0') }
         @{ Name = 'a pinned resolver by its full Windows path'; Kind = 'command'; Value = @('C:\Program Files\nodejs\npx.cmd', '-y', 'foo@1.0.0') }
         @{ Name = 'a program that is not a resolver, with a space in its path'; Kind = 'command'; Value = @('C:\Program Files\Server\server.exe', '--port', '3000') }
+        # Two-word resolvers with pinned specs, and uv's own reading of a short version.
+        @{ Name = 'npm exec pinned'; Kind = 'command'; Value = @('npm', 'exec', '-y', 'pkg@1.0.0') }
+        @{ Name = 'npm x with a pinned scoped spec'; Kind = 'command'; Value = @('npm', 'x', '@scope/pkg@1.2.3', '--port', '3000') }
+        @{ Name = 'pnpm dlx pinned'; Kind = 'command'; Value = @('pnpm', 'dlx', 'pkg@1.0.0') }
+        @{ Name = 'yarn dlx pinned'; Kind = 'command'; Value = @('yarn', 'dlx', 'pkg@1.0.0') }
+        @{ Name = 'bun x pinned'; Kind = 'command'; Value = @('bun', 'x', 'pkg@1.0.0') }
+        @{ Name = 'uv tool run pinned'; Kind = 'command'; Value = @('uv', 'tool', 'run', 'pkg@2026.11.27') }
+        @{ Name = 'pipx run pinned'; Kind = 'command'; Value = @('pipx', 'run', 'pkg@1.0') }
+        @{ Name = 'uvx with a short version (uv reads @1 as ==1)'; Kind = 'command'; Value = @('uvx', 'pkg@1') }
+        @{ Name = 'npx with a prerelease and build'; Kind = 'command'; Value = @('npx', '-y', 'pkg@1.0.0-beta.1+sha.5') }
+        @{ Name = 'npm running a script, not a package'; Kind = 'command'; Value = @('npm', 'run', 'start') }
+        @{ Name = 'uv running a local project'; Kind = 'command'; Value = @('uv', 'run', 'server.py') }
+        @{ Name = 'a program whose name starts like a shell'; Kind = 'command'; Value = @('C:\tools\bash-server.exe', '--stdio') }
+        @{ Name = 'a dollar sign that is not an expansion'; Kind = 'command'; Value = @('server.exe', '--name=$literal') }
         @{ Name = 'an https URL'; Kind = 'url'; Value = 'https://example.invalid/mcp' }
         @{ Name = 'an https URL with a port and a query'; Kind = 'url'; Value = 'https://mcp.example.com:8443/mcp?client=x' }
         @{ Name = 'an https URL to an IPv6 address'; Kind = 'url'; Value = 'https://[2001:db8::1]:8443/mcp' }

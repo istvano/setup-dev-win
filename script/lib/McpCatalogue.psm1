@@ -15,6 +15,28 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 # Programs that fetch a package at run time: the package spec they are given must be pinned.
 $script:Resolvers = @('npx', 'uvx', 'pipx', 'bunx', 'pnpm', 'dlx')
+# Programs that fetch a package through a subcommand (npm exec pkg, uv tool run pkg): what
+# follows the subcommand is checked as a resolver's arguments. npm reads exe as exec (an
+# abbreviation), and uv tool uvx is uv tool run under another name. A flag before the
+# subcommand is refused: uv tool --offline run pkg still runs pkg.
+$script:SubcommandResolvers = @{
+    npm = @('exec', 'exe', 'x')
+    pnpm = @('dlx')
+    yarn = @('dlx')
+    bun = @('x')
+    uv = @('tool run', 'tool uvx')
+    pipx = @('run')
+}
+# Resolvers that install from the npm registry. npm reads a partial version (1, 1.2, 1.x) as a
+# range, so their package specs need a full x.y.z version; uv reads @1 as ==1.
+$script:NpmResolvers = @('npx', 'bunx', 'pnpm', 'dlx', 'npm', 'yarn', 'bun')
+$script:FullVersionPattern = '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z'
+# A shell runs a string the policy cannot check (cmd /c npx pkg, sh -c 'npx pkg'): refused as
+# the program of any command.
+$script:Shells = @('cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh')
+# Claude Code expands ${VAR} and ${VAR:-default} in serverCommand and serverUrl entries before it
+# matches them, so an entry carrying one is not the entry that was reviewed.
+$script:ExpansionMarker = '${'
 # The registry each resolver installs from, for the version check.
 $script:Registry = @{ npx = 'npm'; uvx = 'pypi' }
 # Resolver flags whose value names a package: each one is a package spec too, so it must be
@@ -140,6 +162,62 @@ function Test-McpResolver {
     return ($script:Resolvers -contains $Program)
 }
 
+function Get-McpResolverStart {
+    # Internal. Where a resolver's own arguments start in a command: 1 for npx pkg, after the
+    # subcommand for npm exec pkg or uv tool run pkg, -1 when the command runs no resolver.
+    # Label names the resolver in messages, Npm says it installs from the npm registry, and
+    # Problem is set when a flag comes before a subcommand. Compared without case.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Command
+    )
+    $program = Get-McpProgramName -Path $Command[0]
+    $start = [pscustomobject]@{ Index = -1; Label = $program; Npm = ($script:NpmResolvers -contains $program); Problem = '' }
+    if ($script:SubcommandResolvers.ContainsKey($program)) {
+        foreach ($subcommand in $script:SubcommandResolvers[$program]) {
+            $words = @($subcommand -split ' ')
+            $matched = $true
+            for ($i = 0; $i -lt $words.Count; $i++) {
+                $at = 1 + $i
+                if ($at -ge $Command.Count) { $matched = $false; break }
+                if ($Command[$at].StartsWith('-', [System.StringComparison]::Ordinal)) {
+                    $equals = $Command[$at].IndexOf([char]'=')
+                    $flag = if ($equals -ge 0) { $Command[$at].Substring(0, $equals) } else { $Command[$at] }
+                    $start.Problem = "$program flag $flag is not allowed before the subcommand; name the subcommand first"
+                    return $start
+                }
+                if ($Command[$at] -ine $words[$i]) { $matched = $false; break }
+            }
+            if ($matched) {
+                $start.Index = 1 + $words.Count
+                $start.Label = "$program $subcommand"
+                return $start
+            }
+        }
+    }
+    if (Test-McpResolver -Program $program) { $start.Index = 1 }
+    return $start
+}
+
+function Get-McpSpecProblem {
+    # Internal. What is wrong with a package spec, or '' when nothing is: whitespace, no
+    # concrete version, or with -Npm a version that is not a full x.y.z. What names it.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Spec,
+        [Parameter(Mandatory)][string]$What,
+        [switch]$Npm
+    )
+    if ([regex]::IsMatch($Spec, '\s')) { return "$What '$Spec' must not contain whitespace" }
+    if (-not (Test-McpSpecPinned -Spec $Spec)) { return "$What '$Spec' is unpinned; it needs an explicit version" }
+    if ($Npm -and -not [regex]::IsMatch((Split-McpSpec -Spec $Spec).Version, $script:FullVersionPattern)) {
+        return "$What '$Spec' needs a full version (x.y.z); npm reads a partial version as a range"
+    }
+    return ''
+}
+
 function Test-McpSpecPinned {
     # Internal. A package spec must carry an explicit, concrete version.
     [CmdletBinding()]
@@ -166,16 +244,19 @@ function Split-McpSpec {
 }
 
 function Get-McpResolverScan {
-    # Internal. Walks a resolver command up to its package spec: the first argument that is
-    # not an allowed flag. Index is the spec's index or -1; Problems names the flags before it.
+    # Internal. Walks a resolver command from -Start (Get-McpResolverStart) up to its package
+    # spec: the first argument that is not an allowed flag. Index is the spec's index or -1;
+    # Problems names the flags before it. -Label names the resolver, -Npm requires full versions.
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][string[]]$Command
+        [Parameter(Mandatory)][string[]]$Command,
+        [Parameter(Mandatory)][int]$Start,
+        [Parameter(Mandatory)][string]$Label,
+        [switch]$Npm
     )
-    $program = Get-McpProgramName -Path $Command[0]
     $problems = [System.Collections.Generic.List[string]]::new()
-    $index = 1
+    $index = $Start
     while ($index -lt $Command.Count) {
         $arg = $Command[$index]
         $equals = $arg.IndexOf([char]'=')
@@ -186,22 +267,18 @@ function Get-McpResolverScan {
             }
             else {
                 if ($index + 1 -ge $Command.Count) {
-                    $problems.Add("$program $flag names no value")
+                    $problems.Add("$Label $flag names no value")
                     return [pscustomobject]@{ Index = -1; Problems = $problems.ToArray() }
                 }
                 $index++
                 $value = $Command[$index]
             }
-            if ([regex]::IsMatch($value, '\s')) {
-                $problems.Add("$program $flag '$value' must not contain whitespace")
-            }
-            elseif (-not (Test-McpSpecPinned -Spec $value)) {
-                $problems.Add("$program $flag '$value' is unpinned; it needs an explicit version")
-            }
+            $problem = Get-McpSpecProblem -Spec $value -What "$Label $flag" -Npm:$Npm
+            if ($problem) { $problems.Add($problem) }
         }
         elseif ($script:NoValueFlags -cnotcontains $arg) {
             if ($arg.StartsWith('-', [System.StringComparison]::Ordinal)) {
-                $problems.Add("$program flag $flag is not allowed before the package spec; $script:FlagRule")
+                $problems.Add("$Label flag $flag is not allowed before the package spec; $script:FlagRule")
                 return [pscustomobject]@{ Index = -1; Problems = $problems.ToArray() }
             }
             # The first argument that is not a flag is the package spec; what follows it
@@ -220,8 +297,9 @@ function Get-McpPackageSpecIndex {
     param(
         [Parameter(Mandatory)][string[]]$Command
     )
-    if (-not (Test-McpResolver -Program (Get-McpProgramName -Path $Command[0]))) { return -1 }
-    return (Get-McpResolverScan -Command $Command).Index
+    $start = Get-McpResolverStart -Command $Command
+    if ($start.Problem -or $start.Index -lt 0) { return -1 }
+    return (Get-McpResolverScan -Command $Command -Start $start.Index -Label $start.Label).Index
 }
 
 function Get-McpUrlProblem {
@@ -230,7 +308,7 @@ function Get-McpUrlProblem {
         The problems of one server URL, as plain strings.
     .DESCRIPTION
         The URL is checked as written and then parsed: the scheme literally http or https, no
-        wildcard (*) anywhere, no userinfo ('@' before the host), a port of digits only, and
+        wildcard (*) and no ${ (Claude Code expands ${VAR}) anywhere, no userinfo ('@' before the host), a port of digits only, and
         https only unless -Local. With -Local a plaintext http URL is allowed to a loopback
         host (127.0.0.1, localhost, [::1]) with an explicit numeric port. When those checks
         pass, the host must be a plain DNS name or address and [System.Uri] must read the same
@@ -253,6 +331,9 @@ function Get-McpUrlProblem {
         return @("url must not contain whitespace, control characters or non-ASCII characters, got $(ConvertTo-McpJsonString -Value $Url)")
     }
     $problems = [System.Collections.Generic.List[string]]::new()
+    if ($Url.Contains($script:ExpansionMarker)) {
+        $problems.Add("url must not contain `${: Claude Code expands `${VAR} before it matches the entry, got '$Url'")
+    }
     # Literally, not after a parser's lowercasing: the allowlist compares the string as written.
     $separator = $Url.IndexOf('://', [System.StringComparison]::Ordinal)
     $scheme = if ($separator -ge 0) { $Url.Substring(0, $separator) } else { '' }
@@ -318,10 +399,14 @@ function Get-McpCommandProblem {
     .SYNOPSIS
         The problems of one server command, as plain strings.
     .DESCRIPTION
-        A command is a non-empty list of non-empty, printable strings. When it runs a resolver
-        (npx, uvx, pipx, bunx, pnpm, dlx), only -y, --yes, -q, --quiet and a pinned
+        A command is a non-empty list of non-empty, printable strings with no ${ in any of them
+        (Claude Code expands ${VAR} before matching), and its program is not a shell (cmd,
+        powershell, pwsh, sh, bash, zsh). When it runs a resolver (npx, uvx, pipx, bunx, pnpm,
+        dlx, or npm exec|exe|x, pnpm dlx, yarn dlx, bun x, uv tool run|uvx, pipx run, with no
+        flag before the subcommand), only -y, --yes, -q, --quiet and a pinned
         --package/-p/--from may come before the package spec, and the package spec must carry
-        an explicit version and no whitespace.
+        an explicit version and no whitespace. A resolver that installs from the npm registry
+        needs a full x.y.z version: npm reads 1, 1.2 or 1.x as a range.
     .PARAMETER Command
         The command and its arguments.
     .OUTPUTS
@@ -345,15 +430,24 @@ function Get-McpCommandProblem {
             return @('every command argument must be printable (no control characters)')
         }
     }
+    foreach ($item in $Command) {
+        if ($item.Contains($script:ExpansionMarker)) {
+            return @("command argument $(ConvertTo-McpJsonString -Value $item) must not contain `${: Claude Code expands `${VAR} before it matches the entry")
+        }
+    }
     $items = [string[]]@($Command)
     $program = Get-McpProgramName -Path $items[0]
-    if (-not (Test-McpResolver -Program $program)) { return @() }
-    $scan = Get-McpResolverScan -Command $items
+    if ($script:Shells -contains $program) {
+        return @("$program is a shell, which runs a string the policy cannot check; name the program directly")
+    }
+    $start = Get-McpResolverStart -Command $items
+    if ($start.Problem) { return @($start.Problem) }
+    if ($start.Index -lt 0) { return @() }
+    $scan = Get-McpResolverScan -Command $items -Start $start.Index -Label $start.Label -Npm:$start.Npm
     if ($scan.Problems.Count -gt 0) { return $scan.Problems }
-    if ($scan.Index -lt 0) { return @("$program invocation names no package") }
-    $spec = $items[$scan.Index]
-    if ([regex]::IsMatch($spec, '\s')) { return @("$program package '$spec' must not contain whitespace") }
-    if (-not (Test-McpSpecPinned -Spec $spec)) { return @("$program package '$spec' is unpinned; it needs an explicit version") }
+    if ($scan.Index -lt 0) { return @("$($start.Label) invocation names no package") }
+    $problem = Get-McpSpecProblem -Spec $items[$scan.Index] -What "$($start.Label) package" -Npm:$start.Npm
+    if ($problem) { return @($problem) }
     return @()
 }
 

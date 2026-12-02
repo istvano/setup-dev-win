@@ -16,9 +16,10 @@
     validated) and must parse as a JSON object. -DropInSource, when given, must be exactly
     %LOCALAPPDATA%\setup-dev-win\50-local.json, a plain file that hashes to -DropInSha256 (the
     bytes the caller showed before the UAC prompt) and is exactly {"allowedMcpServers": [...]}
-    whose entries each have one key: serverCommand (a list of strings; a resolver's package
-    spec pinned, only -y, --yes, -q, --quiet and a pinned --package/-p/--from before it) or
-    serverUrl (no wildcard, no userinfo, a numeric port, the scheme literally http or https,
+    whose entries each have one key: serverCommand (a list of strings with no ${ and no shell
+    as the program; a resolver's package spec pinned, a full x.y.z for an npm-registry
+    resolver, only -y, --yes, -q, --quiet and a pinned --package/-p/--from before it) or
+    serverUrl (no wildcard, no ${, no userinfo, a numeric port, the scheme literally http or https,
     http only to loopback with a port). %ProgramFiles%\ClaudeCode and managed-settings.d must
     be plain directories that grant write, modify or full control to no one but SYSTEM,
     Administrators and TrustedInstaller and are owned by one of them, and the installed files
@@ -79,6 +80,18 @@ $script:ElevatedLogPath = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA (
 
 # Copies of McpCatalogue.psm1's rule constants (keep the two in step).
 $script:ElevatedResolvers = @('npx', 'uvx', 'pipx', 'bunx', 'pnpm', 'dlx')
+$script:ElevatedSubcommandResolvers = @{
+    npm = @('exec', 'exe', 'x')
+    pnpm = @('dlx')
+    yarn = @('dlx')
+    bun = @('x')
+    uv = @('tool run', 'tool uvx')
+    pipx = @('run')
+}
+$script:ElevatedNpmResolvers = @('npx', 'bunx', 'pnpm', 'dlx', 'npm', 'yarn', 'bun')
+$script:ElevatedFullVersionPattern = '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z'
+$script:ElevatedShells = @('cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh')
+$script:ElevatedExpansionMarker = '${'
 $script:ElevatedValueFlags = @('--package', '-p', '--from')
 $script:ElevatedNoValueFlags = @('-y', '--yes', '-q', '--quiet')
 $script:ElevatedFlagRule = 'only -y, --yes, -q, --quiet and pinned --package/-p/--from are'
@@ -254,6 +267,62 @@ function Test-PolicyResolver {
     return ($script:ElevatedResolvers -contains $Program)
 }
 
+function Get-PolicyResolverStart {
+    # Copy of the McpCatalogue.psm1 function. Where a resolver's own arguments start in a command: 1 for npx pkg, after the
+    # subcommand for npm exec pkg or uv tool run pkg, -1 when the command runs no resolver.
+    # Label names the resolver in messages, Npm says it installs from the npm registry, and
+    # Problem is set when a flag comes before a subcommand. Compared without case.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Command
+    )
+    $program = Get-PolicyProgramName -Path $Command[0]
+    $start = [pscustomobject]@{ Index = -1; Label = $program; Npm = ($script:ElevatedNpmResolvers -contains $program); Problem = '' }
+    if ($script:ElevatedSubcommandResolvers.ContainsKey($program)) {
+        foreach ($subcommand in $script:ElevatedSubcommandResolvers[$program]) {
+            $words = @($subcommand -split ' ')
+            $matched = $true
+            for ($i = 0; $i -lt $words.Count; $i++) {
+                $at = 1 + $i
+                if ($at -ge $Command.Count) { $matched = $false; break }
+                if ($Command[$at].StartsWith('-', [System.StringComparison]::Ordinal)) {
+                    $equals = $Command[$at].IndexOf([char]'=')
+                    $flag = if ($equals -ge 0) { $Command[$at].Substring(0, $equals) } else { $Command[$at] }
+                    $start.Problem = "$program flag $flag is not allowed before the subcommand; name the subcommand first"
+                    return $start
+                }
+                if ($Command[$at] -ine $words[$i]) { $matched = $false; break }
+            }
+            if ($matched) {
+                $start.Index = 1 + $words.Count
+                $start.Label = "$program $subcommand"
+                return $start
+            }
+        }
+    }
+    if (Test-PolicyResolver -Program $program) { $start.Index = 1 }
+    return $start
+}
+
+function Get-PolicySpecProblem {
+    # Copy of the McpCatalogue.psm1 function. What is wrong with a package spec, or '' when nothing is: whitespace, no
+    # concrete version, or with -Npm a version that is not a full x.y.z. What names it.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Spec,
+        [Parameter(Mandatory)][string]$What,
+        [switch]$Npm
+    )
+    if ([regex]::IsMatch($Spec, '\s')) { return "$What '$Spec' must not contain whitespace" }
+    if (-not (Test-PolicySpecPinned -Spec $Spec)) { return "$What '$Spec' is unpinned; it needs an explicit version" }
+    if ($Npm -and -not [regex]::IsMatch((Split-PolicySpec -Spec $Spec).Version, $script:ElevatedFullVersionPattern)) {
+        return "$What '$Spec' needs a full version (x.y.z); npm reads a partial version as a range"
+    }
+    return ''
+}
+
 function Test-PolicySpecPinned {
     # Copy of the McpCatalogue.psm1 function. A package spec must carry an explicit, concrete version.
     [CmdletBinding()]
@@ -266,17 +335,33 @@ function Test-PolicySpecPinned {
     return [regex]::IsMatch($Spec, $script:ElevatedSpecPattern)
 }
 
-function Get-PolicyResolverScan {
-    # Copy of the McpCatalogue.psm1 function. Walks a resolver command up to its package spec: the first argument that is
-    # not an allowed flag. Index is the spec's index or -1; Problems names the flags before it.
+function Split-PolicySpec {
+    # Copy of the McpCatalogue.psm1 function. '@scope/name@1.2' is package '@scope/name', version '1.2': the version follows
+    # the LAST '@', and a leading '@' is a scope, not a separator.
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][string[]]$Command
+        [Parameter(Mandatory)][string]$Spec
     )
-    $program = Get-PolicyProgramName -Path $Command[0]
+    $at = $Spec.LastIndexOf([char]'@')
+    if ($at -le 0) { return [pscustomobject]@{ Package = $Spec; Version = '' } }
+    return [pscustomobject]@{ Package = $Spec.Substring(0, $at); Version = $Spec.Substring($at + 1) }
+}
+
+function Get-PolicyResolverScan {
+    # Copy of the McpCatalogue.psm1 function. Walks a resolver command from -Start (Get-PolicyResolverStart) up to its package
+    # spec: the first argument that is not an allowed flag. Index is the spec's index or -1;
+    # Problems names the flags before it. -Label names the resolver, -Npm requires full versions.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Command,
+        [Parameter(Mandatory)][int]$Start,
+        [Parameter(Mandatory)][string]$Label,
+        [switch]$Npm
+    )
     $problems = [System.Collections.Generic.List[string]]::new()
-    $index = 1
+    $index = $Start
     while ($index -lt $Command.Count) {
         $arg = $Command[$index]
         $equals = $arg.IndexOf([char]'=')
@@ -287,22 +372,18 @@ function Get-PolicyResolverScan {
             }
             else {
                 if ($index + 1 -ge $Command.Count) {
-                    $problems.Add("$program $flag names no value")
+                    $problems.Add("$Label $flag names no value")
                     return [pscustomobject]@{ Index = -1; Problems = $problems.ToArray() }
                 }
                 $index++
                 $value = $Command[$index]
             }
-            if ([regex]::IsMatch($value, '\s')) {
-                $problems.Add("$program $flag '$value' must not contain whitespace")
-            }
-            elseif (-not (Test-PolicySpecPinned -Spec $value)) {
-                $problems.Add("$program $flag '$value' is unpinned; it needs an explicit version")
-            }
+            $problem = Get-PolicySpecProblem -Spec $value -What "$Label $flag" -Npm:$Npm
+            if ($problem) { $problems.Add($problem) }
         }
         elseif ($script:ElevatedNoValueFlags -cnotcontains $arg) {
             if ($arg.StartsWith('-', [System.StringComparison]::Ordinal)) {
-                $problems.Add("$program flag $flag is not allowed before the package spec; $script:ElevatedFlagRule")
+                $problems.Add("$Label flag $flag is not allowed before the package spec; $script:ElevatedFlagRule")
                 return [pscustomobject]@{ Index = -1; Problems = $problems.ToArray() }
             }
             # The first argument that is not a flag is the package spec; what follows it
@@ -329,6 +410,9 @@ function Get-PolicyUrlProblem {
         return @("url must not contain whitespace, control characters or non-ASCII characters, got $(ConvertTo-PolicyJsonString -Value $Url)")
     }
     $problems = [System.Collections.Generic.List[string]]::new()
+    if ($Url.Contains($script:ElevatedExpansionMarker)) {
+        $problems.Add("url must not contain `${: Claude Code expands `${VAR} before it matches the entry, got '$Url'")
+    }
     # Literally, not after a parser's lowercasing: the allowlist compares the string as written.
     $separator = $Url.IndexOf('://', [System.StringComparison]::Ordinal)
     $scheme = if ($separator -ge 0) { $Url.Substring(0, $separator) } else { '' }
@@ -391,8 +475,8 @@ function Get-PolicyUrlProblem {
 
 function Get-PolicyCommandProblem {
     # Copy of Get-McpCommandProblem in McpCatalogue.psm1 (keep the two in step): the problems
-    # of one server command; a resolver's package spec must be pinned and only the allowed
-    # flags may come before it.
+    # of one server command; no ${ anywhere, no shell as the program, a resolver's package spec
+    # pinned (a full x.y.z for an npm-registry resolver) and only the allowed flags before it.
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
@@ -411,15 +495,24 @@ function Get-PolicyCommandProblem {
             return @('every command argument must be printable (no control characters)')
         }
     }
+    foreach ($item in $Command) {
+        if ($item.Contains($script:ElevatedExpansionMarker)) {
+            return @("command argument $(ConvertTo-PolicyJsonString -Value $item) must not contain `${: Claude Code expands `${VAR} before it matches the entry")
+        }
+    }
     $items = [string[]]@($Command)
     $program = Get-PolicyProgramName -Path $items[0]
-    if (-not (Test-PolicyResolver -Program $program)) { return @() }
-    $scan = Get-PolicyResolverScan -Command $items
+    if ($script:ElevatedShells -contains $program) {
+        return @("$program is a shell, which runs a string the policy cannot check; name the program directly")
+    }
+    $start = Get-PolicyResolverStart -Command $items
+    if ($start.Problem) { return @($start.Problem) }
+    if ($start.Index -lt 0) { return @() }
+    $scan = Get-PolicyResolverScan -Command $items -Start $start.Index -Label $start.Label -Npm:$start.Npm
     if ($scan.Problems.Count -gt 0) { return $scan.Problems }
-    if ($scan.Index -lt 0) { return @("$program invocation names no package") }
-    $spec = $items[$scan.Index]
-    if ([regex]::IsMatch($spec, '\s')) { return @("$program package '$spec' must not contain whitespace") }
-    if (-not (Test-PolicySpecPinned -Spec $spec)) { return @("$program package '$spec' is unpinned; it needs an explicit version") }
+    if ($scan.Index -lt 0) { return @("$($start.Label) invocation names no package") }
+    $problem = Get-PolicySpecProblem -Spec $items[$scan.Index] -What "$($start.Label) package" -Npm:$start.Npm
+    if ($problem) { return @($problem) }
     return @()
 }
 

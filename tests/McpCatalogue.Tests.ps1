@@ -365,6 +365,11 @@ Describe 'Set-McpCatalogueVersion' {
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
     }
 
+    It 'refuses a partial version for an npm package (npm reads it as a range), and writes nothing' {
+        { Set-McpCatalogueVersion -Path $script:Copy -Name 'scoped' -Version '2.0' } | Should-Throw -ExceptionMessage '*would fail validation*needs a full version (x.y.z)*'
+        ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
+    }
+
     It 'writes nothing under -WhatIf' {
         Set-McpCatalogueVersion -Path $script:Copy -Name 'scoped' -Version '9.9.9' -WhatIf
         ([System.IO.File]::ReadAllText($script:Copy) -ceq $script:Before) | Should-BeTrue
