@@ -209,10 +209,18 @@ Describe 'Enable-Features.ps1' {
             $script:Src = Get-Content -LiteralPath $script:ElevatedScript -Raw
             $script:Src | Should-MatchString 'Add-LocalGroupMember\s+-SID\s+''S-1-5-32-578'''
         }
+        It 'exits 1 and logs when the add fails' {
+            Mock Add-HyperVAdminMember { throw 'access denied' }
+            Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 1
+            (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-MatchString 'access denied'
+        }
+    }
+
+    # Outside the AddHyperVAdminSid context, whose BeforeEach mocks Add-HyperVAdminMember itself.
+    Context 'Add-HyperVAdminMember' {
         It 'Add-HyperVAdminMember passes the member SID as a string, not a SecurityIdentifier' {
             # A global function shadows the real cmdlet, so LocalAccounts is never loaded. It
-            # records its own arguments through a closure: a Pester Mock of a function defined
-            # here is not the command Add-HyperVAdminMember resolves.
+            # records its own arguments through a closure: no Pester Mock is needed.
             $bound = [System.Collections.Generic.List[object]]::new()
             $stub = { param($SID, $Member) $bound.Add([pscustomobject]@{ SID = $SID; Member = $Member }) }.GetNewClosure()
             Set-Item -LiteralPath Function:\global:Add-LocalGroupMember -Value $stub
@@ -241,11 +249,6 @@ Describe 'Enable-Features.ps1' {
                 $calls.Count | Should-Be 2
             }
             finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
-        }
-        It 'exits 1 and logs when the add fails' {
-            Mock Add-HyperVAdminMember { throw 'access denied' }
-            Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 1
-            (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-MatchString 'access denied'
         }
     }
 
