@@ -539,26 +539,58 @@ Describe 'pwsh -File script\mcp.ps1' {
             Remove-Item -LiteralPath $backup -Recurse -Force
         }
 
-        It 'restores and removes the backup before any output, even when the pipeline stops and output throws' {
-            # Ctrl-C stops the pipeline: the step in progress throws PipelineStoppedException, and
-            # so can any later attempt to write output. The backup lives in a TEMP of its own here.
+        It 'restores and removes the backup when the pipeline is stopped mid-repin, even when output then throws' {
+            # A real stop, as Ctrl-C does it: repin runs in a runspace of its own (Pester mocks do
+            # not reach it), blocks in the policy check after both files were rewritten, and is
+            # stopped with PowerShell.Stop(). Writing output then throws, as it can while a
+            # pipeline stops. The backup lives in a TEMP of its own here.
             $temp = Join-Path $script:Base 'temp'
             $null = New-Item -ItemType Directory -Path $temp
+            $marker = Join-Path $script:Base 'blocked'
             $savedTemp = @{ TEMP = $env:TEMP; TMP = $env:TMP }
             $env:TEMP = $temp
             $env:TMP = $temp
+            $body = {
+                param($Module, $Catalogue, $Declared, $Marker)
+                Import-Module $Module -Force
+                & (Get-Module McpCommand) {
+                    param($Catalogue, $Declared, $Marker)
+                    $script:FixCatalogue = $Catalogue
+                    $script:FixDeclared = $Declared
+                    $script:FixMarker = $Marker
+                    function script:Test-IsElevated { $false }
+                    function script:Get-ClaudePolicyCataloguePath { $script:FixCatalogue }
+                    function script:Get-ClaudePolicyDeclaredPath { $script:FixDeclared }
+                    function script:Invoke-McpRegistry { param($Uri) [pscustomobject]@{ 'dist-tags' = [pscustomobject]@{ latest = '0.0.90' }; Uri = $Uri } }
+                    function script:Test-McpDeclaredFile {
+                        param($CataloguePath, $DeclaredPath)
+                        [System.IO.File]::WriteAllText($script:FixMarker, "$CataloguePath $DeclaredPath")
+                        Start-Sleep -Seconds 120
+                    }
+                    function script:Write-Warn { param($Message) throw [System.Management.Automation.PipelineStoppedException]::new($Message) }
+                } $Catalogue $Declared $Marker
+                Invoke-McpCommand -Command 'repin' -Argument @('playwright')
+            }
+            $ps = [powershell]::Create()
             try {
-                Mock -ModuleName McpCommand Test-McpDeclaredFile { throw [System.Management.Automation.PipelineStoppedException]::new() }
-                Mock -ModuleName McpCommand Write-Warn { throw [System.Management.Automation.PipelineStoppedException]::new() }
-                { Invoke-Mcp -Command 'repin' -Argument @('playwright') } | Should-Throw
-                Should-Invoke -ModuleName McpCommand -CommandName Write-Warn
-                Assert-Unchanged
-                @(Get-ChildItem -LiteralPath $temp -Force).Count | Should-Be 0 -Because 'the backup is removed before any output'
+                $module = Join-Path (Join-Path (Join-Path $script:Root 'script') 'lib') 'McpCommand.psm1'
+                $null = $ps.AddScript($body.ToString()).AddArgument($module).AddArgument($script:Catalogue).AddArgument($script:Declared).AddArgument($marker)
+                $async = $ps.BeginInvoke()
+                $deadline = [datetime]::UtcNow.AddSeconds(90)
+                while (-not (Test-Path -LiteralPath $marker) -and -not $async.IsCompleted -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+                $errors = @($ps.Streams.Error | ForEach-Object { [string]$_ })
+                Test-Path -LiteralPath $marker | Should-BeTrue -Because "repin must reach the policy check; errors: $($errors -join '; ')"
+                [System.IO.File]::ReadAllText($script:Catalogue) | Should-BeLikeString '*@playwright/mcp@0.0.90*' -Because 'the pin was rewritten before the stop'
+                $ps.Stop()
+                [string]$ps.InvocationStateInfo.State | Should-Be 'Stopped'
             }
             finally {
+                $ps.Dispose()
                 $env:TEMP = $savedTemp.TEMP
                 $env:TMP = $savedTemp.TMP
             }
+            Assert-Unchanged
+            @(Get-ChildItem -LiteralPath $temp -Force).Count | Should-Be 0 -Because 'the backup is removed before any output'
         }
 
         It 'leaves no backup behind when it succeeds or restores' {
