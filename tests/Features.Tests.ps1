@@ -213,12 +213,15 @@ Describe 'Enable-Features.ps1' {
             # A function shadows the real cmdlet, so the test never loads LocalAccounts.
             function global:Add-LocalGroupMember { param($SID, $Member) }
             try {
-                $script:Bound = $null
-                Mock Add-LocalGroupMember { $script:Bound = @{ SID = $SID; Member = $Member } }
+                # Collected into a list made here, as the AddCalls mock does: an assignment
+                # inside the mock body would not reach this scope.
+                $script:Bound = [System.Collections.Generic.List[object]]::new()
+                Mock Add-LocalGroupMember { $script:Bound.Add(@{ SID = $SID; Member = $Member }) }
                 Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001'
-                $script:Bound.SID | Should-Be 'S-1-5-32-578'
-                $script:Bound.Member | Should-HaveType ([string])
-                $script:Bound.Member | Should-Be 'S-1-5-21-1-2-3-1001'
+                @($script:Bound).Count | Should-Be 1
+                $script:Bound[0].SID | Should-Be 'S-1-5-32-578'
+                $script:Bound[0].Member | Should-HaveType ([string])
+                $script:Bound[0].Member | Should-Be 'S-1-5-21-1-2-3-1001'
             }
             finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
         }
