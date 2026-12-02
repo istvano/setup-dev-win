@@ -209,6 +209,33 @@ Describe 'Enable-Features.ps1' {
             $script:Src = Get-Content -LiteralPath $script:ElevatedScript -Raw
             $script:Src | Should-MatchString 'Add-LocalGroupMember\s+-SID\s+''S-1-5-32-578'''
         }
+        It 'Add-HyperVAdminMember passes the member SID as a string, not a SecurityIdentifier' {
+            # A function shadows the real cmdlet, so the test never loads LocalAccounts.
+            function global:Add-LocalGroupMember { param($SID, $Member) }
+            try {
+                $script:Bound = $null
+                Mock Add-LocalGroupMember { $script:Bound = @{ SID = $SID; Member = $Member } }
+                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001'
+                $script:Bound.SID | Should-Be 'S-1-5-32-578'
+                $script:Bound.Member | Should-HaveType ([string])
+                $script:Bound.Member | Should-Be 'S-1-5-21-1-2-3-1001'
+            }
+            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
+        }
+        It 'Add-HyperVAdminMember treats an existing membership as success' {
+            function global:Add-LocalGroupMember { param($SID, $Member) }
+            try {
+                Mock Add-LocalGroupMember {
+                    $record = [System.Management.Automation.ErrorRecord]::new(
+                        [System.Exception]::new('already a member'), 'MemberExists,Microsoft.PowerShell.Commands.AddLocalGroupMemberCommand',
+                        [System.Management.Automation.ErrorCategory]::ResourceExists, $null)
+                    throw $record
+                }
+                # A throw here fails the test; returning is the pass.
+                Add-HyperVAdminMember -Sid 'S-1-5-21-1-2-3-1001' | Should-BeNull
+            }
+            finally { Remove-Item -LiteralPath Function:\global:Add-LocalGroupMember -ErrorAction SilentlyContinue }
+        }
         It 'exits 1 and logs when the add fails' {
             Mock Add-HyperVAdminMember { throw 'access denied' }
             Invoke-FeatureRequest -AddHyperVAdminSid 'S-1-5-21-1-2-3-1001' | Should-Be 1
