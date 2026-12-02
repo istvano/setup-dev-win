@@ -159,12 +159,15 @@ function Set-TestVmPrivateKeyAcl {
     param([Parameter(Mandatory)][string]$Path)
 
     if ($IsWindows) {
+        # A fresh FileSecurity carrying only the access rules, written with
+        # SetAccessControl, which persists only the sections that changed (the DACL).
+        # Set-Acl writes the whole descriptor, SACL included, which needs
+        # SeSecurityPrivilege: a non-elevated run failed with it on hardware (2026-12-02).
         $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-        $acl = Get-Acl -LiteralPath $Path
+        $acl = [System.Security.AccessControl.FileSecurity]::new()
         $acl.SetAccessRuleProtection($true, $false)
-        foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRule($rule) }
         $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
-        Set-Acl -LiteralPath $Path -AclObject $acl
+        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($Path), $acl)
     }
     else {
         [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode]'UserRead, UserWrite')

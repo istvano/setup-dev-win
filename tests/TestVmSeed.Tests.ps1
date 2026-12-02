@@ -205,6 +205,12 @@ Describe 'New-TestVmSshKey' {
         $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $sids = @((Get-Acl -LiteralPath $file).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } | Select-Object -Unique)
         $sids | Should -Be @($me)
+        (Get-Acl -LiteralPath $file).AreAccessRulesProtected | Should -BeTrue
+    }
+    It 'never uses Set-Acl, which needs SeSecurityPrivilege (the run is non-elevated)' {
+        # CI runs elevated, so only the source can show this.
+        $src = Get-Content -LiteralPath (Join-Path $script:Root 'script/lib/TestVmSeed.psm1') -Raw
+        $src | Should -Not -Match '(?m)^[^#]*\bSet-Acl\b'
     }
 }
 
