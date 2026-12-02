@@ -7,9 +7,12 @@ $PSNativeCommandUseErrorActionPreference = $true
 # managed-settings.json. This module declares and validates it, names the installed target
 # and compares the two; script/elevated/Set-ClaudePolicy.ps1 writes it. The rules are the Mac's
 # (setup-dev-mac tests/mcp-policy.sh): servers are allowlisted by serverCommand or serverUrl,
-# never by serverName, and every package spec carries an explicit version.
+# never by serverName, and every package spec carries an explicit version. The URL and command
+# rules are McpCatalogue.psm1's (Get-McpUrlProblem, Get-McpCommandProblem): one implementation
+# for the catalogue, the local file and the policy, so the three cannot drift apart.
 
-$script:Resolvers = @('npx', 'uvx', 'pipx', 'bunx', 'pnpm', 'dlx')
+Import-Module (Join-Path -Path $PSScriptRoot -ChildPath 'McpCatalogue.psm1') -Force
+
 $script:TopLevelKeys = @('allowManagedMcpServersOnly', 'allowedMcpServers', 'deniedMcpServers', 'wslInheritsWindowsSettings')
 
 function Get-ClaudePolicyDeclaredPath {
@@ -50,20 +53,9 @@ function Read-ClaudePolicy {
     return $parsed
 }
 
-function Test-ClaudePolicySpec {
-    # Internal. A package spec must carry an explicit version, and not a floating one.
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param(
-        [Parameter(Mandatory)][string]$Spec
-    )
-    if ($Spec -match '@(latest|next|beta|canary|\*)$') { return $false }
-    # name@version, where a leading @scope/ is not a version separator.
-    return $Spec -match '^(?:@[^/@]+/)?[^@/][^@]*@[^@]+$'
-}
-
 function Get-ClaudePolicyEntryProblem {
-    # Internal. The problems of one allowedMcpServers entry.
+    # Internal. The problems of one allowedMcpServers entry. Keys are compared exactly, as
+    # Claude Code reads them; the value rules are McpCatalogue.psm1's.
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
@@ -72,27 +64,16 @@ function Get-ClaudePolicyEntryProblem {
     )
     $where = "allowedMcpServers[$Index]"
     if ($Entry -isnot [System.Collections.IDictionary]) { return @("$where is not an object.") }
-    $keys = @($Entry.Keys)
+    $keys = @($Entry.PSBase.Keys)
     if ($keys.Count -ne 1) { return @("$where must have exactly one key, serverCommand or serverUrl; it has: $($keys -join ', ').") }
     $key = [string]$keys[0]
     $value = $Entry[$key]
-    if ($key -eq 'serverName') { return @("$where uses serverName; allowlist by serverCommand or serverUrl.") }
-    if ($key -eq 'serverUrl') {
-        if ($value -isnot [string] -or -not $value.StartsWith('https://')) { return @("$where serverUrl must be an https:// string.") }
-        if ($value.Contains('*')) { return @("$where serverUrl must not contain a wildcard (*).") }
-        return @()
+    if ($key -ceq 'serverName') { return @("$where uses serverName; allowlist by serverCommand or serverUrl.") }
+    if ($key -ceq 'serverUrl') {
+        return @(Get-McpUrlProblem -Url $value | ForEach-Object { "$where serverUrl: $_." })
     }
-    if ($key -ne 'serverCommand') { return @("$where has the unknown key $key; the only keys are serverCommand and serverUrl.") }
-    $command = @($value)
-    if ($command.Count -eq 0 -or @($command | Where-Object { $_ -isnot [string] -or -not $_ }).Count -gt 0) {
-        return @("$where serverCommand must be a non-empty list of strings.")
-    }
-    $resolver = [System.IO.Path]::GetFileNameWithoutExtension([string]$command[0])
-    if ($script:Resolvers -notcontains $resolver) { return @() }
-    $spec = @($command | Select-Object -Skip 1 | Where-Object { -not $_.StartsWith('-') } | Select-Object -First 1)
-    if ($spec.Count -eq 0) { return @("$where runs $resolver without a package spec.") }
-    if (-not (Test-ClaudePolicySpec -Spec $spec[0])) { return @("$where package spec $($spec[0]) carries no explicit version.") }
-    return @()
+    if ($key -cne 'serverCommand') { return @("$where has the unknown key $key; the only keys are serverCommand and serverUrl.") }
+    return @(Get-McpCommandProblem -Command $value | ForEach-Object { "$where serverCommand: $_." })
 }
 
 function Test-ClaudePolicyCatalogue {

@@ -6,7 +6,20 @@
     { "serverCommand": ["uvx", "mcp-server-git@2026.11.27"] },
     { "serverCommand": ["npx", "-y", "@modelcontextprotocol/server-sequential-thinking@2.2.0"] },
     { "serverUrl": "https://mcp.atlassian.com/v2/mcp" },
-    { "serverCommand": ["npx", "-y", "slack-mcp-server@1.3.0"] }
+    { "serverCommand": ["npx", "-y", "slack-mcp-server@1.3.0"] },
+    { "serverUrl": "https://mcp.context7.com/mcp" },
+    { "serverUrl": "https://mcp.context7.com/mcp?client=claude-code-plugin" },
+    { "serverCommand": ["npx", "chrome-devtools-mcp@1.11.0"] },
+    { "serverCommand": ["npx", "-y", "@playwright/mcp@0.0.86"] },
+    { "serverUrl": "https://api.githubcopilot.com/mcp/" },
+    { "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://calendarmcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://drivemcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://docsmcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://sheetsmcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://slidesmcp.googleapis.com/mcp/v1" },
+    { "serverUrl": "https://mcp.excalidraw.com/mcp" },
+    { "serverUrl": "https://api.anthropic.com/v1/pages/mcp" }
   ],
   "deniedMcpServers": [],
   "wslInheritsWindowsSettings": true

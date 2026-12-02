@@ -3,6 +3,12 @@ $ErrorActionPreference = 'Stop'
 
 # The declared Claude Code managed policy and its validation. Pure: the declared file is read,
 # never written, and nothing touches Program Files.
+BeforeDiscovery {
+    . (Join-Path $PSScriptRoot 'McpCases.ps1')
+    $script:RefusedCases = Get-McpRefusedCase
+    $script:AcceptedCases = Get-McpAcceptedCase
+}
+
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $script:Root 'script/lib/ClaudePolicy.psm1') -Force
@@ -16,7 +22,20 @@ BeforeAll {
         @{ serverCommand = @('uvx', 'mcp-server-git@2026.11.27') },
         @{ serverCommand = @('npx', '-y', '@modelcontextprotocol/server-sequential-thinking@2.2.0') },
         @{ serverUrl = 'https://mcp.atlassian.com/v2/mcp' },
-        @{ serverCommand = @('npx', '-y', 'slack-mcp-server@1.3.0') }
+        @{ serverCommand = @('npx', '-y', 'slack-mcp-server@1.3.0') },
+        @{ serverUrl = 'https://mcp.context7.com/mcp' },
+        @{ serverUrl = 'https://mcp.context7.com/mcp?client=claude-code-plugin' },
+        @{ serverCommand = @('npx', 'chrome-devtools-mcp@1.11.0') },
+        @{ serverCommand = @('npx', '-y', '@playwright/mcp@0.0.86') },
+        @{ serverUrl = 'https://api.githubcopilot.com/mcp/' },
+        @{ serverUrl = 'https://gmailmcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://calendarmcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://drivemcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://docsmcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://sheetsmcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://slidesmcp.googleapis.com/mcp/v1' },
+        @{ serverUrl = 'https://mcp.excalidraw.com/mcp' },
+        @{ serverUrl = 'https://api.anthropic.com/v1/pages/mcp' }
     )
 }
 
@@ -35,11 +54,12 @@ Describe 'the declared policy file' {
             'allowManagedMcpServersOnly', 'allowedMcpServers', 'deniedMcpServers', 'wslInheritsWindowsSettings')
     }
 
-    It 'allows exactly the six approved entries, in order' {
+    It 'allows exactly the 19 catalogue entries, in order' {
         $json = Get-Content -LiteralPath $script:Declared -Raw | ConvertFrom-Json
         $entries = @($json.allowedMcpServers)
-        $entries.Count | Should-Be 6
-        for ($i = 0; $i -lt 6; $i++) {
+        $script:ExpectedEntries.Count | Should-Be 19
+        $entries.Count | Should-Be $script:ExpectedEntries.Count
+        for ($i = 0; $i -lt $script:ExpectedEntries.Count; $i++) {
             $key = @($script:ExpectedEntries[$i].Keys)[0]
             @($entries[$i].PSObject.Properties.Name) | Should-BeCollection @($key)
             if ($key -eq 'serverUrl') {
@@ -181,6 +201,40 @@ Describe 'Test-ClaudePolicyCatalogue' {
         $policy.ContainsKey('deniedMcpServers') | Should-BeTrue
         $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
         $problems | Should-BeCollection @('deniedMcpServers must be a list (a JSON array).')
+    }
+
+    It 'refuses <Name> (<Kind>), as the catalogue does: one set of rules' -ForEach $script:RefusedCases {
+        $policy = Get-FreshPolicy
+        $key = if ($Kind -eq 'url') { 'serverUrl' } else { 'serverCommand' }
+        $policy.allowedMcpServers += @{ $key = $Value }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-BeGreaterThan 0
+        ($problems -join '; ') | Should-BeLikeString "*$Reason*"
+        $problems[0] | Should-BeLikeString 'allowedMcpServers`[19`] *'
+    }
+
+    It 'accepts <Name> (<Kind>), as the catalogue does' -ForEach $script:AcceptedCases {
+        $policy = Get-FreshPolicy
+        $key = if ($Kind -eq 'url') { 'serverUrl' } else { 'serverCommand' }
+        $policy.allowedMcpServers += @{ $key = $Value }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        ($problems -join '; ') | Should-Be ''
+    }
+
+    It 'refuses a loopback http serverUrl: the installed policy is https only' {
+        $policy = Get-FreshPolicy
+        $policy.allowedMcpServers += @{ serverUrl = 'http://127.0.0.1:5055/mcp' }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*https://*'
+    }
+
+    It 'names a key that differs only in case as unknown' {
+        $policy = Get-FreshPolicy
+        $policy.allowedMcpServers += @{ ServerURL = 'https://mcp.atlassian.com/v2/mcp' }
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*unknown key ServerURL*'
     }
 
     It 'accepts deniedMcpServers as an empty list' {
