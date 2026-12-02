@@ -7,7 +7,7 @@ BeforeAll {
     $script:ImgBytes = [System.Text.Encoding]::ASCII.GetBytes('fixture cloud image')
     $script:ImgHash = [System.BitConverter]::ToString(
         [System.Security.Cryptography.SHA256]::HashData($script:ImgBytes)).Replace('-', '').ToLowerInvariant()
-    $script:ImgName = 'resolute-server-cloudimg-amd64.img'
+    $script:ImgName = 'ubuntu-26.04-server-cloudimg-amd64.img'
     function script:New-Dir { Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')) }
 }
 
@@ -76,7 +76,7 @@ Describe 'Get-TestVmBaseImage' {
     It 'downloads the image from the release directory' {
         Get-TestVmBaseImage -CacheDir $script:Cache | Out-Null
         Should -Invoke -ModuleName TestVmImage Invoke-TestVmDownload -Times 1 -Exactly -ParameterFilter {
-            $Uri -eq 'https://cloud-images.ubuntu.com/releases/resolute/release/resolute-server-cloudimg-amd64.img'
+            $Uri -eq 'https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img'
         }
     }
 

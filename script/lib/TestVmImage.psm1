@@ -118,7 +118,10 @@ function Get-TestVmBaseImage {
     }
     $release = $script:ReleaseCodenames[$number]
     $directoryUri = "$script:ImageHost/$release/release"
-    $imageName = "$release-server-cloudimg-amd64.img"
+    # The releases/<codename>/release directory names its images by version number
+    # (ubuntu-26.04-server-cloudimg-amd64.img); the codename form exists only under
+    # <codename>/current, a different directory.
+    $imageName = "ubuntu-$number-server-cloudimg-amd64.img"
 
     $sums = Get-TestVmSha256Sums -Uri "$directoryUri/SHA256SUMS"
     if (-not $sums.ContainsKey($imageName)) { throw "SHA256SUMS at $directoryUri has no entry for $imageName." }
