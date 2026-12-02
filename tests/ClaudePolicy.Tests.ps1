@@ -1468,6 +1468,7 @@ Describe 'Install-ClaudePolicy through Set-ClaudePolicy.ps1' {
         $script:SavedLocalAppData = $env:LOCALAPPDATA
         $script:SavedLocal = $env:SETUP_DEV_WIN_MCP_LOCAL
         $base = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $base | Out-Null
         $env:ProgramFiles = Join-Path $base 'pf'
         $env:LOCALAPPDATA = Join-Path $base 'lad'
         $env:SETUP_DEV_WIN_MCP_LOCAL = Join-Path $base 'mcp-local.json'
