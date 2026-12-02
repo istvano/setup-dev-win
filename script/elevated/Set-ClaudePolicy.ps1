@@ -900,8 +900,9 @@ function Invoke-PolicyRequest {
         if ($needDropIn) { $plan += , @($dropIn, $dropInBytes, $DropInSha256, 'dropin') }
         if ($needMain) { $plan += , @($target, $sourceBytes, $SourceSha256, 'managed') }
         foreach ($step in $plan) {
+            # Listed before it is written, so a write that fails part way is removed too.
+            $staged.Add("$($step[0]).new")
             $file = Write-PolicyStaged -Path $step[0] -Bytes $step[1]
-            $staged.Add($file)
             $problems = @(Get-PolicyStagedProblem -Path $file -Sha256 $step[2] -Kind $step[3])
             if ($problems.Count -gt 0) {
                 Write-ElevatedLine -Level fail -Message "The staged $file failed its check and was removed; nothing was installed: $($problems -join '; ')."

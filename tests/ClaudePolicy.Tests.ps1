@@ -628,6 +628,17 @@ Describe 'Set-ClaudePolicy.ps1' {
         (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *Access to the path is denied*'
     }
 
+    It 'a staged write that fails part way exits 1 and leaves no .new behind' {
+        Mock Write-PolicyStaged {
+            [System.IO.File]::WriteAllText("$Path.new", '{ "partial')
+            throw 'There is not enough space on the disk.'
+        }
+        Invoke-ElevatedMain -Source $script:Declared -SourceSha256 $script:DeclaredSha | Should-Be 1
+        Test-Path -LiteralPath "$($script:PolicyTarget).new" | Should-BeFalse
+        Test-Path -LiteralPath $script:PolicyTarget | Should-BeFalse
+        (Get-Content -LiteralPath $script:ElevatedLogPath -Raw) | Should-BeLikeString '*`[fail`] *not enough space*'
+    }
+
     It 'a failed replace keeps the original target and its backup' {
         Write-ExistingTarget -Text '{ "operator": "hand-written" }'
         Mock Move-PolicyFile { throw 'The process cannot access the file.' }
