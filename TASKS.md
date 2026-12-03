@@ -33,10 +33,6 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
 - [ ] Windows 11 guest for `test-vm` (tests setup-dev-win itself, WSL nested); out of scope
       for W6 (ADR-031). Start only when the operator asks.
 - [ ] Lab VM (spec 6.12, isolated VM for hostile work); dropped from W6 (ADR-031), still wanted.
-- [ ] Phase W7 (both repositories): the LM Studio bridge, backup and runbooks. Done when
-      `docs/OPERATIONS.md` is complete. The bridge for WSL containers and k3d pods
-      (setup-dev-linux-wsl ADR-024, W7a) was accepted on hardware on 2026-12-02; backup and
-      the runbooks (W7b) are open.
 - [ ] Pin rule accepts ranges and other dist-tags (pkg@^1, pkg@rc), as on the Mac; require
       exact versions in all three repositories.
 - [ ] Port the ADR-033 pinning rules (no shell as the program, two-word resolvers such as

@@ -15,7 +15,7 @@ Describe 'profile list' {
         Get-ValidProfiles | Should-BeCollection @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'lab')
     }
     It 'Get-DefaultProfileText is the default set' {
-        Get-DefaultProfileText | Should-Be 'core,dev,security,productivity'
+        Get-DefaultProfileText | Should-Be 'core,dev,security,productivity,backup'
     }
     It 'the default profiles hold at most DefaultCap entries' {
         $catalog = Get-AppCatalog

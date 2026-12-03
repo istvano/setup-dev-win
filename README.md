@@ -24,7 +24,7 @@ throwaway Hyper-V Ubuntu VM with no interaction (ADR-031; see `docs/OPERATIONS.m
 ## Profiles
 
 Selected with `-Profiles` (comma-separated; `core` is always included) and remembered.
-Default: `core,dev,security,productivity`.
+Default: `core,dev,security,productivity,backup`.
 
 | Profile | Default | Packages |
 |---|---|---|
@@ -32,7 +32,7 @@ Default: `core,dev,security,productivity`.
 | dev | yes | Visual Studio Code, Zed |
 | security | yes | Bitwarden, simplewall |
 | productivity | yes | Obsidian, PowerToys |
-| backup | no | restic, rclone |
+| backup | yes | restic, rclone |
 | productivity-extra | no | Chrome, Firefox, Slack, Claude, ChatGPT (Microsoft Store), OBS Studio, mpv.net, Tailscale, OpenVPN |
 | local-llm | no | LM Studio |
 | lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |

@@ -8,7 +8,7 @@
 # A Store entry also sets WingetId: the winget-source id `winget export` lists the same
 # app under, so the verify drift line counts it as declared.
 @{
-    Default = @('core', 'dev', 'security', 'productivity')
+    Default = @('core', 'dev', 'security', 'productivity', 'backup')
     DefaultCap = 40
     Order = @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'lab')
     Profiles = @{
