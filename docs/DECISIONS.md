@@ -450,7 +450,8 @@ Status: accepted, 2026-11-26.
 Eight profiles, in catalogue order: `core`, `dev`, `security`, `productivity`, `backup`,
 `productivity-extra`, `local-llm`, `lab` (no packages; Hyper-V only, Pro only). The
 default set is `core,dev,security,productivity`; `core` is always included. `backup`
-(restic, rclone) is opt-in by operator decision, not part of the default. The default
+(restic, rclone) is opt-in by operator decision, not part of the default (superseded by
+ADR-034: `backup` is now in the default). The default
 set is capped at 40 entries (10 packages today: core 4, dev 2, security 2, productivity 2, plus the font) so the baseline stays reviewable.
 `productivity-extra` holds Chrome, Firefox, Slack, Claude, ChatGPT (Store source, ADR-023), OBS Studio, mpv.net,
 Tailscale and OpenVPN. Firefox is the regular `Mozilla.Firefox`, not the Developer
@@ -1062,3 +1063,22 @@ Rejected: a resume timer; a drop-in fed from anywhere other than `%LOCALAPPDATA%
 
 Acceptance, on Windows: the four operator checks and the Windows-specific ones are open items in
 `TASKS.md`.
+
+## ADR-034: backup in the default profiles
+
+Status: accepted, 2026-12-03.
+
+`backup` (restic, rclone) joins the default set, which becomes
+`core,dev,security,productivity,backup`, as on the Mac (setup-dev-mac ADR-018) and in
+setup-dev-linux-wsl. Operator decision, replacing ADR-022's opt-in: the profile only installs
+two tools, and nothing runs, connects or is scheduled until the operator configures a
+repository. The default set is 12 packages, under the cap of 40.
+
+The workflow is a runbook, not a script (`docs/OPERATIONS.md`, Backup): restic over the Windows
+profile and `D:` with a VSS snapshot (`--use-fs-snapshot`, elevated), excluding `D:\WSL`, whose
+distro is covered by `wsl --export` and by setup-dev-linux-wsl's backup of `$HOME` state.
+Backend credentials stay in rclone's config and the repository password in Bitwarden; neither is
+ever in this repository. Scheduling stays with the operator.
+
+A machine that persisted `profiles` keeps its value (ADR-015), so it gets `backup` only when the
+operator passes `-Profiles` once.

@@ -8,7 +8,7 @@
 .PARAMETER Profiles
     Comma-separated profiles: core, dev, security, productivity, backup,
     productivity-extra, local-llm, lab. core is always included. Default:
-    core,dev,security,productivity. Persisted: a later run without -Profiles uses
+    core,dev,security,productivity,backup. Persisted: a later run without -Profiles uses
     the last value given, and a persisted value wins over the default.
 .PARAMETER Stage
     Run only this stage (preflight, features, apps, dotfiles, wsl, verify).

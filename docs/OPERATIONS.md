@@ -34,7 +34,7 @@ was not found, re-run with `-DistroRoot <drive>:\WSL`.
 
 `-Profiles`, `-DistroRoot` and `-LinuxUser` are remembered in `state.json` (ADR-015): a
 flag you pass wins and is kept; a later run without it uses the kept value; the first
-run without it uses the default (`core,dev,security,productivity`, `D:\WSL`, and your Windows user name lowercased
+run without it uses the default (`core,dev,security,productivity,backup`, `D:\WSL`, and your Windows user name lowercased
 with invalid characters removed, printed as `Linux user: <name>` before the distro is
 installed). Pass the flag again to change a choice. `-Plan` changes nothing, including
 the kept choices.
@@ -101,7 +101,7 @@ Things to expect:
 ### Profiles
 
 `-Profiles` takes a comma-separated list; `core` is always included. The default is
-`core,dev,security,productivity` (ADR-022).
+`core,dev,security,productivity,backup` (ADR-022, ADR-034).
 
 | Profile | Default | Packages (winget Id) |
 |---|---|---|
@@ -109,7 +109,7 @@ Things to expect:
 | dev | yes | `Microsoft.VisualStudioCode`, `ZedIndustries.Zed` |
 | security | yes | `Bitwarden.Bitwarden`, `Henry++.simplewall` |
 | productivity | yes | `Obsidian.Obsidian`, `Microsoft.PowerToys` |
-| backup | no | `restic.restic`, `Rclone.Rclone` |
+| backup | yes | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |
 | lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
@@ -117,12 +117,12 @@ Things to expect:
 To opt in to everything:
 
 ```powershell
-pwsh -File script\setup.ps1 -Profiles core,dev,security,productivity,productivity-extra,local-llm
+pwsh -File script\setup.ps1 -Profiles core,dev,security,productivity,backup,productivity-extra,local-llm
 ```
 
 A machine whose `state.json` already holds `profiles` (for example `core` from
 milestone 1) keeps it: the apps stage prints the profiles in use and how to change them.
-Pass `-Profiles core,dev,security,productivity` once to adopt the new default. Nothing
+Pass `-Profiles core,dev,security,productivity,backup` once to adopt the new default. Nothing
 is ever uninstalled; `verify` lists installed apps that no profile declares as drift.
 
 ### After the first successful run: two steps inside WSL
@@ -203,6 +203,48 @@ pwsh -File script\setup.ps1 -Stage wsl
 
 `<root>` is the distro root (default `D:\WSL`); create `<root>\backup` first. Restore
 the backup instead with `wsl --import dev <root>\dev <root>\backup\dev.tar`.
+
+## Backup
+
+The `backup` profile (default, ADR-034) installs `restic` and `rclone`. Nothing is configured
+or scheduled: this section is the whole workflow. It covers the Windows profile and the `D:`
+data; the distro's own state is backed up from inside WSL (setup-dev-linux-wsl's runbook), and
+the occasional `wsl --export` above is the disaster image.
+
+Store the repository password in Bitwarden before creating the repository. Losing it makes
+every backup unrecoverable. Backend credentials stay in rclone's own config, never in this
+repository.
+
+```powershell
+rclone config                                    # configure the off-site backend
+$env:RESTIC_REPOSITORY = 'rclone:remote:windows'
+restic init
+```
+
+Back up from an elevated terminal, so `--use-fs-snapshot` can take a VSS snapshot and open
+files are read consistently. Elevate under your own account: rclone reads its config from your
+profile (if elevation uses another account, set `RCLONE_CONFIG` to your `rclone.conf`).
+
+```powershell
+restic backup $env:USERPROFILE D:\ --use-fs-snapshot --exclude-caches `
+  --exclude 'D:\WSL' `
+  --exclude "$env:USERPROFILE\AppData\Local\Temp" `
+  --exclude "$env:USERPROFILE\.lmstudio" `
+  --exclude "$env:USERPROFILE\.cache" `
+  --exclude '**\node_modules' --exclude '**\.venv' --exclude '**\target'
+restic check --read-data-subset=5%
+```
+
+`D:\WSL` holds the distro's virtual disk, which changes whenever the distro runs; back it up
+with `wsl --export` instead. Run a restore drill into a scratch directory before relying on
+the repository, and repeat it periodically. An untested backup is not a backup.
+
+```powershell
+restic restore latest --target $env:TEMP\restore-drill
+```
+
+Schedule it (Task Scheduler) only after the manual workflow is proven, and keep the task under
+your own control rather than adding it to this repository.
 
 ## dev is on C:
 

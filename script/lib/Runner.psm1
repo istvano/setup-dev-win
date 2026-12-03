@@ -47,7 +47,7 @@ function Invoke-SetupRun {
         Plan to every stage and records nothing.
         Profiles, DistroRoot and LinuxUser are operator choices kept in the state
         file (ADR-015): a flag given explicitly wins and is persisted; without the
-        flag the persisted value is used; without either, the default (core,dev,security,productivity,
+        flag the persisted value is used; without either, the default (core,dev,security,productivity,backup,
         D:\WSL, the Linux user derived by the wsl stage). -Plan reads them and
         persists nothing.
     .PARAMETER Profiles
