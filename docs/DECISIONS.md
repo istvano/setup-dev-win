@@ -1057,7 +1057,8 @@ Open: whether Claude Code in WSL reads the Windows `managed-settings.d` is not d
 `wslInheritsWindowsSettings` is documented for the file; acceptance checks the drop-in. A server
 used only in WSL goes in the Windows local file (the entries are strings, valid on either side).
 Whether the policy's URL match includes the query string is also not documented, so both
-context7 URLs are listed; acceptance shows which one is needed.
+context7 URLs are listed. Both are in use (acceptance, 2026-12-03): the context7 plugin connects
+with the query-string URL and a project's `.mcp.json` names the hosted one, so both stay.
 
 Rejected: a resume timer; a drop-in fed from anywhere other than `%LOCALAPPDATA%\setup-dev-win`.
 

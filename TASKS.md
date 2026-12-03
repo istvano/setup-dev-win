@@ -57,8 +57,6 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
         ADR-033;
       - that Ctrl-C during `repin` leaves `mcp\catalogue.json` and `mcp\managed-settings.json`
         unchanged and no `%TEMP%\setup-dev-win-repin-*` directory;
-      - which of the two context7 URLs Claude Code matches; remove the unused entry in all three
-        repositories.
 
 ## M1 hardening backlog
 
