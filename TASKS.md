@@ -39,6 +39,30 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
       the runbooks (W7b) are open.
 - [ ] Pin rule accepts ranges and other dist-tags (pkg@^1, pkg@rc), as on the Mac; require
       exact versions in all three repositories.
+- [ ] Port the ADR-033 pinning rules (no shell as the program, two-word resolvers such as
+      `npm exec` and `uv tool run`, no `${`, a full x.y.z for npm-registry runners) to
+      setup-dev-mac (`script/lib/mcp_catalogue.py`) and setup-dev-linux-wsl
+      (`script/agent-policy`); Windows has them. The catalogue does not change.
+- [ ] MCP command acceptance on Windows (ADR-033), after merge and `pwsh -File script\mcp.ps1 policy apply`:
+      the spec's four checks (a new session's `/mcp` lists every allowed server and connector while
+      Canva stays blocked; a local-file server loads and stops loading once the file is removed
+      and the policy re-applied; `policy suspend` fails verify naming the suspension and loads the
+      connectors, `resume` passes it again; `claude mcp add --transport http probe
+      https://example.com/mcp` is still refused). Plus, on this hardware:
+      - whether Claude Code in WSL reads the Windows `managed-settings.d` drop-in (documented only
+        for the file); if not, a server used only in WSL needs setup-dev-linux-wsl's local file;
+      - that `%ProgramFiles%\ClaudeCode`, created by the elevated script, is owned by
+        Administrators and the ACL checks in `policy verify` pass;
+      - whether native-Windows Claude Code starts `npx` servers registered by `mcp install`
+        without a `cmd /c` wrapper (the policy matches the exact argv, and the validator now
+        refuses any shell as the program). If it needs `cmd /c`, a follow-up allows exactly
+        `cmd /c <validated command>`: the rest validated as a command, cmd metacharacters
+        (`& | < > ^ % "` and `!`) refused in it, nothing else unwrapped; record the result in
+        ADR-033;
+      - that Ctrl-C during `repin` leaves `mcp\catalogue.json` and `mcp\managed-settings.json`
+        unchanged and no `%TEMP%\setup-dev-win-repin-*` directory;
+      - which of the two context7 URLs Claude Code matches; remove the unused entry in all three
+        repositories.
 
 ## M1 hardening backlog
 

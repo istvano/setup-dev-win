@@ -307,7 +307,7 @@ Describe 'Invoke-DotfilesStage' {
         # The stage's later steps are mocked too: PowerToys, and the Claude Code policy, whose
         # elevation must never run from a test (it would raise UAC or write Program Files).
         Mock -ModuleName Dotfiles Initialize-PowerToys { 'already-done' }
-        Mock -ModuleName Dotfiles Get-ClaudePolicyState { 'matches' }
+        Mock -ModuleName Dotfiles Install-ClaudePolicy { 0 }
         Mock -ModuleName Dotfiles Invoke-ElevatedScript { throw 'unexpected elevation in a test' }
     }
     It 'sets the telemetry opt-out for the user only when it is not already 1' {

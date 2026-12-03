@@ -143,15 +143,17 @@ function Invoke-VerifyChecks {
                 }
             }))
 
-    # 4d. The Claude Code managed policy is installed and equals the declared file (ADR-030).
+    # 4d. The Claude Code managed policy is installed and equals the declared file (ADR-030), is
+    # not suspended, and sits in a directory only SYSTEM, Administrators and TrustedInstaller
+    # may write, as plain files.
     $results.Add((Invoke-VerifyCheck -Name 'Claude Code managed policy' -Check {
-                $hint = 'pwsh -File script\setup.ps1 -Stage dotfiles.'
-                switch (Get-ClaudePolicyState) {
-                    'absent' { "not installed; run $hint" }
-                    'differs' { "differs from mcp\managed-settings.json; run $hint" }
-                    'unreadable' { "cannot be read or is not valid JSON; Claude Code may not start or may run without the policy; run $hint" }
-                    default { '' }
-                }
+                Get-ClaudePolicyManagedProblem -Hint 'pwsh -File script\setup.ps1 -Stage dotfiles.'
+            }))
+
+    # 4e. The machine-local drop-in equals the render of the local file (or is absent when no
+    # local file declares servers), and no other drop-in widens the policy.
+    $results.Add((Invoke-VerifyCheck -Name 'Claude Code MCP drop-in' -Check {
+                Get-ClaudePolicyDropInProblem -Hint 'pwsh -File script\setup.ps1 -Stage dotfiles.'
             }))
 
     # 5. dev is registered, under the root, WSL 2, and starts as the right user.
@@ -256,7 +258,7 @@ function Invoke-VerifyStage {
         [switch]$Plan
     )
     if ($Plan) {
-        Write-Info 'Would check: OS build, features, WSL version, chezmoi drift, Terminal settings, PowerShell telemetry opt-out, installed apps, the dev distro, the Linux verify (read-only).'
+        Write-Info 'Would check: OS build, features, WSL version, chezmoi drift, Terminal settings, PowerShell telemetry opt-out, the Claude Code MCP policy and drop-in, installed apps, the dev distro, the Linux verify (read-only).'
         return 'done'
     }
     $results = @(Invoke-VerifyChecks -Context $Context)

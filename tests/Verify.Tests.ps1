@@ -48,7 +48,22 @@ Describe 'Invoke-VerifyChecks' {
         }
         Mock -ModuleName Verify Get-KernelDmaProtectionState { 'on' }
         $script:PolicyState = 'matches'
-        Mock -ModuleName Verify Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
+        # The policy checks are ClaudePolicy's (Get-ClaudePolicyManagedProblem, Get-ClaudePolicyDropInProblem):
+        # their inputs are mocked in the ClaudePolicy copy that Verify imported.
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyState { if ($script:PolicyState -eq 'throw') { throw 'declared file is broken' }; $script:PolicyState }
+        # The drop-in and the policy directories: nothing on this machine is read.
+        $script:Since = [datetime]::new(2026, 12, 2, 10, 11, 12, [System.DateTimeKind]::Utc)
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicySuspendedSince { $script:Since }
+        Mock -ModuleName 'Verify/ClaudePolicy' Test-ClaudePolicySuspended { $script:PolicyState -eq 'suspended' }
+        $script:Integrity = @()
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyIntegrityProblem { $script:Integrity }
+        $script:Local = [pscustomobject]@{ Path = 'C:\Users\me\.config\setup-dev-win\mcp-local.json'; Exists = $false; Entries = @(); Problems = @(); DropInText = '' }
+        Mock -ModuleName 'Verify/ClaudePolicy' Read-ClaudePolicyLocal { $script:Local }
+        $script:DropInState = 'absent'
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyDropInState { $script:DropInState }
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyDropInTargetPath { 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json' }
+        $script:OtherDropIns = @()
+        Mock -ModuleName 'Verify/ClaudePolicy' Get-ClaudePolicyOtherDropIn { $script:OtherDropIns }
         $script:PtSeeded = 'true'
         $script:PtDiagOn = $false
         Mock -ModuleName Verify Get-SetupSetting { $script:PtSeeded }
@@ -93,6 +108,71 @@ Describe 'Invoke-VerifyChecks' {
         }
     }
 
+    It 'fails while suspended with exactly the SUSPENDED line, and not the drop-in check' {
+        $script:PolicyState = 'suspended'
+        $script:DropInState = 'stale'
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'Claude Code MCP policy SUSPENDED since 2026-12-02T10:11:12Z; run pwsh -File script\mcp.ps1 policy resume'
+        Test-Line 'FAIL Claude Code managed policy: Claude Code MCP policy SUSPENDED since 2026-12-02T10:11:12Z; run pwsh -File script\mcp.ps1 policy resume' | Should-BeTrue
+        ($r | Where-Object Name -EQ 'Claude Code MCP drop-in').Ok | Should-BeTrue
+    }
+
+    It 'says an unknown time when the suspension carries no stamp' {
+        $script:PolicyState = 'suspended'
+        $script:Since = $null
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        ($r | Where-Object Name -EQ 'Claude Code managed policy').Reason | Should-Be 'Claude Code MCP policy SUSPENDED since an unknown time; run pwsh -File script\mcp.ps1 policy resume'
+    }
+
+    It 'fails the managed policy check on a writable or linked policy directory, naming it' {
+        $script:Integrity = @('C:\Program Files\ClaudeCode grants write access to Everyone (S-1-1-0); only SYSTEM, Administrators and TrustedInstaller may write there')
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code managed policy' })
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be 'C:\Program Files\ClaudeCode grants write access to Everyone (S-1-1-0); only SYSTEM, Administrators and TrustedInstaller may write there.'
+    }
+
+    It 'fails the drop-in check with the exact reason when it is <State>' -ForEach @(
+        @{ State = 'absent'; Text = "{`n}`n"; Reason = 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json is not installed (C:\Users\me\.config\setup-dev-win\mcp-local.json declares machine-local servers); run pwsh -File script\setup.ps1 -Stage dotfiles.' }
+        @{ State = 'differs'; Text = "{`n}`n"; Reason = 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json differs from the render of C:\Users\me\.config\setup-dev-win\mcp-local.json; run pwsh -File script\setup.ps1 -Stage dotfiles.' }
+        @{ State = 'stale'; Text = ''; Reason = 'C:\Program Files\ClaudeCode\managed-settings.d\50-local.json is installed but no local file declares it (C:\Users\me\.config\setup-dev-win\mcp-local.json); run pwsh -File script\setup.ps1 -Stage dotfiles.' }
+    ) {
+        $script:Local.DropInText = $Text
+        $script:DropInState = $State
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        $c = @($r | Where-Object { $_.Name -eq 'Claude Code MCP drop-in' })
+        $c.Count | Should-Be 1
+        $c[0].Ok | Should-BeFalse
+        $c[0].Reason | Should-Be $Reason
+    }
+
+    It 'passes the drop-in check when it matches, or when none is declared and none is installed' {
+        foreach ($case in @(@("{`n}`n", 'matches'), @('', 'absent'))) {
+            $script:Local.DropInText = $case[0]
+            $script:DropInState = $case[1]
+            $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+            ($r | Where-Object Name -EQ 'Claude Code MCP drop-in').Ok | Should-BeTrue
+        }
+    }
+
+    It 'fails the drop-in check when the local file is refused, naming why' {
+        $script:Local.Problems = @('grants write access to Everyone (S-1-1-0); only you, SYSTEM and Administrators may write it')
+        $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+        ($r | Where-Object Name -EQ 'Claude Code MCP drop-in').Reason | Should-Be 'the machine-local MCP file C:\Users\me\.config\setup-dev-win\mcp-local.json is refused (grants write access to Everyone (S-1-1-0); only you, SYSTEM and Administrators may write it); fix it, then run pwsh -File script\setup.ps1 -Stage dotfiles.'
+    }
+
+    It 'fails the drop-in check on a foreign drop-in, naming it, even while suspended' {
+        foreach ($state in 'matches', 'suspended') {
+            $script:PolicyState = $state
+            $script:OtherDropIns = @('10-other.json', 'zz.JSON')
+            $r = @(Invoke-VerifyChecks -Context (New-Ctx))
+            ($r | Where-Object Name -EQ 'Claude Code MCP drop-in').Reason | Should-Be 'unexpected drop-ins in C:\Program Files\ClaudeCode\managed-settings.d: 10-other.json, zz.JSON; each can widen the allowlist, so review and remove them.'
+        }
+    }
+
     It 'fails the Claude Code managed policy check when the declared file is broken' {
         $script:PolicyState = 'throw'
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
@@ -124,9 +204,9 @@ Describe 'Invoke-VerifyChecks' {
 
     It 'passes every check on a healthy machine' {
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 10
+        $r.Count | Should-Be 11
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 0
-        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 10
+        ($script:Lines | Where-Object { $_ -like 'OK *' }).Count | Should-Be 11
         (Test-Line 'OK Apps') | Should-BeTrue
         (Test-Line '*linux verify line*') | Should-BeTrue
     }
@@ -193,7 +273,7 @@ Describe 'Invoke-VerifyChecks' {
         $c = @($r | Where-Object { $_.Name -eq 'Hyper-V Administrators' })
         $c.Count | Should-Be 1
         $c[0].Ok | Should-BeTrue
-        $r.Count | Should-Be 11
+        $r.Count | Should-Be 12
     }
 
     It 'Hyper-V Administrators: with lab, a non-member fails naming -Stage features' {
@@ -373,7 +453,7 @@ Describe 'Invoke-VerifyChecks' {
         Mock -ModuleName Verify Test-WingetPackage { throw "winget list failed for $Id" }
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
         ($r | Where-Object Name -EQ 'Apps').Ok | Should-BeFalse
-        $r.Count | Should-Be 10
+        $r.Count | Should-Be 11
     }
 
     It 'drift: lists installed ids in no profile, minus the allowlist, case-insensitively' {
@@ -427,7 +507,7 @@ Describe 'Invoke-VerifyChecks' {
         $script:Chezmoi = @{ Ok = $false; Output = @('x') }
         $script:LinuxExit = 1
         $r = @(Invoke-VerifyChecks -Context (New-Ctx))
-        $r.Count | Should-Be 10
+        $r.Count | Should-Be 11
         @($r | Where-Object { -not $_.Ok }).Count | Should-Be 3
     }
 }

@@ -49,7 +49,7 @@ prompts on a first run, each from the source named:
 | Git installer | README step 2 (`winget install Git.Git`), before this repository runs |
 | PowerShell 7 | stage-0 installs the latest stable package, which is MSIX: a per-user install that normally raises no prompt (ADR-016) |
 | Enable Windows features and install WSL | this repository: `script/elevated/Enable-Features.ps1`, one prompt for all missing features plus `wsl --install --no-distribution` and `wsl --update` when WSL is missing or too old (ADR-018); with `lab` it also adds you to Hyper-V Administrators (`-AddHyperVAdminSid`, one user account's SID only: `S-1-5-21-...` or Entra ID `S-1-12-1-...`) and asks you to sign out and in |
-| Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` is absent or differs from `mcp\managed-settings.json` (ADR-030) |
+| Claude Code managed policy | this repository: `script/elevated/Set-ClaudePolicy.ps1`, only when `C:\Program Files\ClaudeCode\managed-settings.json` or the machine-local `managed-settings.d\50-local.json` is absent or differs, and for `mcp.ps1 policy suspend` and `resume` (ADR-030, ADR-033) |
 | App installers that need admin | winget, per package (the apps stage never elevates); a declined prompt fails only that app; the run continues (ADR-022) |
 
 A re-run with everything in place raises none of them.
@@ -173,7 +173,10 @@ default; it never writes. Every failure is shown, not just the first.
    `POWERSHELL_TELEMETRY_OPTOUT` is `1` for the user.
    The `Claude Code managed policy` check follows: the installed
    `C:\Program Files\ClaudeCode\managed-settings.json` exists, is valid JSON and equals
-   `mcp\managed-settings.json` (parsed comparison).
+   `mcp\managed-settings.json` (parsed comparison), the policy directories pass the owner and
+   ACL checks, and no policy is suspended. The `Claude Code MCP drop-in` check follows: the
+   installed `50-local.json` matches the render of the machine-local file, and no other drop-in
+   is present (ADR-033).
 5. Distro `dev` is registered, under the root, WSL 2, and starts as the configured user
    with uid >= 1000.
    The `Apps` check runs after check 5 and before check 6: every package of the selected
@@ -748,48 +751,176 @@ installed (select `productivity-extra`). Creating the roots does not sign in any
 
 ## Claude Code managed policy
 
-ADR-030. The dotfiles stage installs `mcp\managed-settings.json` as
-`C:\Program Files\ClaudeCode\managed-settings.json`: the Mac's approved MCP catalogue (six
-servers: five exact pinned commands and the Atlassian URL) plus
-`wslInheritsWindowsSettings: true`, so Claude Code in `dev` follows it too. A UAC prompt appears only when the installed file is absent or differs; an
-existing different file is first copied beside it to
-`managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. Before that prompt the console warns
-that the installed file will be replaced, and after a successful install it prints the backup's
-full path (the elevated window closes by itself). A declined prompt warns and the stage
-still finishes; `pwsh -File script\setup.ps1 -Stage dotfiles` retries, and verify reports the
-state. Failures are logged to `%LOCALAPPDATA%\setup-dev-win\elevated.log`.
+ADR-030 and ADR-033. `mcp\catalogue.json` is the source of truth: the approved MCP servers,
+each with a `name` and a `source` (`user`, `plugin`, `connector` or `project`). The committed
+`mcp\managed-settings.json` is its render plus `wslInheritsWindowsSettings: true`, so Claude Code
+in `dev` follows it too, and a test fails when the two differ. The dotfiles stage installs the
+render as `C:\Program Files\ClaudeCode\managed-settings.json`. The catalogue is the same file as
+setup-dev-mac's and setup-dev-linux-wsl's.
 
-Verify checks only `managed-settings.json`. Claude Code also merges `managed-settings.d\*.json`
-drop-ins beside it, and an HKLM registry policy (the `Settings` value under
-`HKLM\SOFTWARE\Policies\ClaudeCode`) ranks above the file. Both need admin to write and either can
-change the effective policy without verify noticing. If the effective policy surprises you, run
+One command does the rest. It refuses to run elevated; the UAC prompt comes from the
+elevated script it starts.
+
+```powershell
+pwsh -File script\mcp.ps1 list                       # catalogue and local servers, and whether each is registered
+pwsh -File script\mcp.ps1 install NAME... | -All     # register user-source servers with Claude Code
+pwsh -File script\mcp.ps1 versions                   # each pin against the latest release; changes nothing
+pwsh -File script\mcp.ps1 repin NAME... | -All [-DryRun]   # move catalogue pins; never commits
+pwsh -File script\mcp.ps1 policy apply | verify | diff | suspend | resume
+```
+
+### Install the policy
+
+`policy apply` installs the managed file and the local drop-in (below). `policy diff` shows the
+installed files against the declared ones and never elevates. `policy verify` prints the two
+checks `verify.ps1` prints, `Claude Code managed policy` and `Claude Code MCP drop-in`, and
+exits 1 when either fails.
+
+A UAC prompt appears only when something differs. An existing different file is first copied
+beside it to `managed-settings.json.backup.<UTC yyyyMMddTHHmmssfffZ>`. Before the prompt the
+console warns that the installed file will be replaced, and afterwards prints the backup's full
+path (the elevated window closes by itself). A declined prompt in the dotfiles stage warns and
+the stage still finishes; `pwsh -File script\setup.ps1 -Stage dotfiles` retries, and verify
+reports the state. Failures are logged to `%LOCALAPPDATA%\setup-dev-win\elevated.log`.
+
+The elevated script refuses a `C:\Program Files\ClaudeCode` or `managed-settings.d` that is not
+owned by Administrators, SYSTEM or TrustedInstaller, or that anyone else can write. Verify refuses the
+same. Restart any running Claude Code session after an install.
+
+Verify also fails on any `managed-settings.d\*.json` other than `50-local.json` and names it:
+a drop-in can widen the allowlist or turn `allowManagedMcpServersOnly` off. Review it and
+remove it. An HKLM registry policy (the `Settings` value under `HKLM\SOFTWARE\Policies\ClaudeCode`)
+ranks above the file and verify does not read it. If the effective policy surprises you, run
 `/status` in `claude`: its `Setting sources` line names the managed source in use.
 
+Prove it is in force. The second command must be refused by policy before anything is
+contacted, so the URL does not need to be real:
+
+```powershell
+claude mcp list
+claude mcp add --transport http probe https://example.com/mcp
+```
+
+### Machine-local servers
+
+A project server that names a private host or a machine path does not belong in the catalogue.
+Put it in `%USERPROFILE%\.config\setup-dev-win\mcp-local.json`; `SETUP_DEV_WIN_MCP_LOCAL`
+overrides the path. The file is untracked and the shape is the catalogue's; `source` may be
+omitted and means `user`. The values below are examples only:
+
+```json
+[
+  { "name": "my-project-api", "url": "http://127.0.0.1:5055/mcp" },
+  { "name": "my-local-tool", "source": "user", "command": ["C:\\tools\\server.exe", "--stdio"] }
+]
+```
+
+The catalogue's rules apply (ADR-033):
+
+- A package runner's spec carries a concrete version. The runners are `npx`, `uvx`, `pipx`,
+  `bunx`, `pnpm`, `dlx`, and `npm exec`/`exe`/`x`, `pnpm dlx`, `yarn dlx`, `bun x`, `uv tool run`
+  and `pipx run`. Only `-y`, `--yes`, `-q`, `--quiet` and a pinned `--package`/`-p`/`--from` may
+  come before the spec, and no flag may come before the subcommand: write
+  `uv run --directory DIR server.py`, not `uv --directory DIR run server.py`.
+- npm-registry runners need a full `x.y.z` version: `pkg@1.2.3`, not `pkg@1` or `pkg@1.x`.
+- No shell as the program (`cmd`, `powershell`, `pwsh`, `sh`, `bash`, `zsh`): name the program
+  directly, with no `cmd /c` wrapper.
+- No `${` anywhere in a command or URL: Claude Code expands `${VAR}` before it matches the entry.
+- No wildcard and no `serverName`.
+
+A name must not equal a catalogue name, and plaintext `http` is accepted only to `127.0.0.1`,
+`localhost` or `[::1]` with an explicit numeric port. A server used only inside `dev` goes in
+this file too: the entries are strings, valid on either side.
+
+`policy apply` renders the file, without elevation, to
+`%LOCALAPPDATA%\setup-dev-win\50-local.json`, and the elevated script installs that as
+`C:\Program Files\ClaudeCode\managed-settings.d\50-local.json`. Remove the file (or empty it)
+and apply again to remove the drop-in; a backup is kept beside it.
+
+An invalid or refused local file does not block the managed policy. The managed file still
+installs, the drop-in is left as it is, the problem is named in a warning, and verify fails
+until the file is fixed.
+
+The drop-in widens the allowlist on this machine, so the file must be yours alone: owned by
+you, and not writable by anyone but you, SYSTEM and Administrators. Before the UAC prompt,
+`apply` and `resume` print the entries the drop-in allows, a diff against the installed
+drop-in (on resume, the suspended one) and `These entries widen the allowlist on this machine.`
+Read it. The elevated script re-checks the copy against the hash of what was shown and moves
+it into place only if it matches. Then register the server with
+`pwsh -File script\mcp.ps1 install NAME`; `install -All` includes the local entries.
+
+### Suspend and resume
+
+Set the policy aside to read what a session would otherwise hide, such as the claude.ai
+connector URLs, and put it back afterwards:
+
+```powershell
+pwsh -File script\mcp.ps1 policy suspend    # one UAC prompt; moves the policy and drop-in to suspended\
+claude mcp list                             # Claude Code now loads any MCP server
+pwsh -File script\mcp.ps1 policy resume     # installs the declared policy and local file
+```
+
+Suspend moves both files into `C:\Program Files\ClaudeCode\suspended\`, each with a UTC stamp.
+While suspended, verify fails with `Claude Code MCP policy SUSPENDED since <time>; run pwsh
+-File script\mcp.ps1 policy resume`. Resume installs the declared render, not the moved copies,
+and the local file as it stands now, so read the diff it prints. Any install ends a suspension
+and says so, the dotfiles stage included. Nothing resumes by itself.
+
+Suspending here also releases Claude Code in `dev`. It has no Windows policy to inherit and
+falls back to `/etc/claude-code`. If a session in `dev` needs the policy off, or on, run
+setup-dev-linux-wsl's `script/mcp policy suspend` or `resume` there as well.
+
+### Updating pins
+
+```powershell
+pwsh -File script\mcp.ps1 versions     # which pins are behind
+pwsh -File script\mcp.ps1 repin -All   # or NAME...; -DryRun shows the change
+git diff                               # review, then commit and open the PR
+pwsh -File script\mcp.ps1 policy apply
+pwsh -File script\mcp.ps1 install -All
+```
+
+`repin` rewrites only versions, re-renders the policy file, and restores both files if it fails
+or is interrupted. It prints the same change to make in setup-dev-mac (`mcp/catalogue.json`) and
+setup-dev-linux-wsl (`mcp/catalogue.json`). A `plugin` pin follows its plugin, so a plugin update
+that moves chrome-devtools needs a catalogue edit by hand.
+
+### Notes
+
+`install` and the command run only `claude.exe`. A `claude.cmd` or `.bat` first on PATH is
+refused, because `cmd.exe` re-splits arguments; put Claude Code's native `claude.exe` first.
+The policy matches the exact command, so register an `npx` server exactly as the catalogue
+lists it, with no `cmd /c` wrapper. `list` reads registrations from `%USERPROFILE%\.claude.json`.
+If that file cannot be read, `list` warns and shows every server as not registered, and
+`install` stops without registering anything (`Could not compare the registration of ...`).
+
 Effect on existing servers: servers a plugin brings, servers outside the catalogue and every
-URL server outside it are refused in Claude Code on Windows and in WSL. The
-catalogue's Atlassian entry is the exact URL `https://mcp.atlassian.com/v2/mcp` (ADR-032).
-If you had the old `mcp-remote` entry, run `claude mcp remove atlassian` first. Then add the
-new one with
-`claude mcp add --transport http -s user atlassian https://mcp.atlassian.com/v2/mcp` and sign
-in with `claude mcp login atlassian`. Once the new login works, delete `%USERPROFILE%\.mcp-auth`
-if nothing else on this machine uses mcp-remote (other clients, such as Claude Desktop or
-Cursor, may keep their sign-ins there). Deleting the files does not revoke the old grant at
-Atlassian: revoke the old mcp-remote authorization under Connected apps in your Atlassian
-account settings. Nothing here deletes either entry for you.
+URL server outside it are refused in Claude Code on Windows and in WSL, unless the catalogue or
+the local file lists them. The catalogue's Atlassian entry is the exact URL
+`https://mcp.atlassian.com/v2/mcp` (ADR-032). If you had the old `mcp-remote` entry, run
+`claude mcp remove atlassian` first. Then add the new one with
+`pwsh -File script\mcp.ps1 install atlassian` and sign in with `claude mcp login atlassian`.
+Once the new login works, delete `%USERPROFILE%\.mcp-auth` if nothing else on this machine uses
+mcp-remote (other clients, such as Claude Desktop or Cursor, may keep their sign-ins there).
+Deleting the files does not revoke the old grant at Atlassian: revoke the old mcp-remote
+authorization under Connected apps in your Atlassian account settings. Nothing here deletes
+either entry for you.
 
-Add a catalogue server: for a command, run `claude mcp add <name> -- <exact command>` with the
-command exactly as the catalogue lists it, arguments in order; for a URL, run
-`claude mcp add --transport http <name> <exact URL>`. Servers not in the catalogue are refused.
-To approve a new one, add its `serverCommand` entry with an explicit version, or its exact
-https `serverUrl` (no `*`), to the catalogue.
+To approve a new server, add it to `mcp\catalogue.json` with a name, a source and an explicit
+version (or an exact `https` URL with no `*`), then re-render `mcp\managed-settings.json` from the
+repository root and run the gate:
 
-Bump a pin (a `serverCommand` entry; the Atlassian URL entry has none) in all three
-repositories, by hand, in the same change: setup-dev-mac
-`mcp/managed-settings.json`, setup-dev-win `mcp/managed-settings.json` and setup-dev-linux-wsl
-`mcp/catalogue.json`. Then run `pwsh -File script\setup.ps1 -Stage dotfiles` here (one prompt).
+```powershell
+Import-Module .\script\lib\McpCatalogue.psm1
+$render = ConvertTo-McpPolicyText -Entries @(Read-McpCatalogue -Path mcp\catalogue.json)
+[System.IO.File]::WriteAllText((Join-Path $PWD 'mcp\managed-settings.json'), $render)
+pwsh -File script\test.ps1
+```
 
-Acceptance (needs Claude Code installed, which this repository does not do):
+The gate validates the catalogue and fails unless the committed file is its render. `policy
+apply` and the dotfiles stage refuse, before any UAC prompt, a `mcp\managed-settings.json` that is
+not the render of `mcp\catalogue.json`, so an edit to one without the other cannot be installed.
+Make the same change in the other two repositories.
 
-1. `pwsh -File script\verify.ps1` shows `OK Claude Code managed policy`.
-2. In `dev`, start `claude` and run `/status`: the settings sources list the managed file.
-3. `claude mcp add probe -- npx -y left-pad@1.3.0` is refused as not allowed by enterprise policy.
+Acceptance (needs Claude Code installed, which this repository does not do): the operator's
+checks are in `TASKS.md`.
