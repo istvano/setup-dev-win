@@ -1,5 +1,5 @@
 {
-  "allowManagedMcpServersOnly": true,
+  "allowManagedMcpServersOnly": false,
   "allowedMcpServers": [
     { "serverCommand": ["npx", "-y", "@upstash/context7-mcp@4.9.1"] },
     { "serverCommand": ["uvx", "mcp-server-fetch@2026.11.27"] },

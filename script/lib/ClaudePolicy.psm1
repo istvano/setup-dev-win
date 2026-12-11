@@ -112,9 +112,13 @@ function Test-ClaudePolicyCatalogue {
     foreach ($key in $Policy.Keys) {
         if ($script:TopLevelKeys -notcontains $key) { $problems.Add("Unknown top-level key: $key.") }
     }
-    foreach ($flag in 'allowManagedMcpServersOnly', 'wslInheritsWindowsSettings') {
-        if (-not $Policy.ContainsKey($flag)) { $problems.Add("$flag is missing; it must be true.") }
-        elseif ($Policy[$flag] -isnot [bool] -or -not $Policy[$flag]) { $problems.Add("$flag must be true.") }
+    # allowManagedMcpServersOnly is false, written out (ADR-035): the allowlist is a soft one,
+    # so project and user settings can add entries. wslInheritsWindowsSettings stays true.
+    $flags = [ordered]@{ allowManagedMcpServersOnly = $false; wslInheritsWindowsSettings = $true }
+    foreach ($flag in $flags.Keys) {
+        $wanted = $flags[$flag].ToString().ToLowerInvariant()
+        if (-not $Policy.ContainsKey($flag)) { $problems.Add("$flag is missing; it must be $wanted.") }
+        elseif ($Policy[$flag] -isnot [bool] -or $Policy[$flag] -ne $flags[$flag]) { $problems.Add("$flag must be $wanted.") }
     }
     if (-not $Policy.ContainsKey('deniedMcpServers')) { $problems.Add('deniedMcpServers is missing.') }
     elseif ($Policy['deniedMcpServers'] -isnot [System.Collections.IList]) { $problems.Add('deniedMcpServers must be a list (a JSON array).') }
@@ -603,7 +607,7 @@ function Get-ClaudePolicyOtherDropIn {
         The drop-ins in managed-settings.d other than 50-local.json.
     .DESCRIPTION
         Claude Code merges every managed-settings.d\*.json, so any other one can widen the
-        allowlist or lift allowManagedMcpServersOnly. Hidden files count. Reads only.
+        allowlist or change allowManagedMcpServersOnly. Hidden files count. Reads only.
     .OUTPUTS
         [string[]] Their names, sorted; empty when there are none.
     #>

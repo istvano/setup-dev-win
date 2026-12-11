@@ -748,7 +748,7 @@ Describe 'pwsh -File script\mcp.ps1' {
             It 'shows the declared policy when none is installed, and never elevates' {
                 Invoke-Mcp -Command 'policy' -Argument @('diff') | Should-Be 0
                 $script:Out | Should-ContainCollection "warn:No policy is installed at $script:Target."
-                $script:Out | Should-ContainCollection '  "allowManagedMcpServersOnly": true,'
+                $script:Out | Should-ContainCollection '  "allowManagedMcpServersOnly": false,'
                 Should-NotInvoke -ModuleName McpCommand -CommandName Install-ClaudePolicy
                 Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-ElevatedScript
             }

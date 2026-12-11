@@ -98,7 +98,7 @@ Describe 'the committed catalogue' {
     It 'renders wslInheritsWindowsSettings as the last key' {
         $rendered = ConvertTo-McpPolicyText -Entries @(Read-McpCatalogue -Path $script:CataloguePath)
         $rendered.EndsWith("  `"deniedMcpServers`": [],`n  `"wslInheritsWindowsSettings`": true`n}`n", [System.StringComparison]::Ordinal) | Should-BeTrue
-        $rendered.StartsWith("{`n  `"allowManagedMcpServersOnly`": true,`n  `"allowedMcpServers`": [`n", [System.StringComparison]::Ordinal) | Should-BeTrue
+        $rendered.StartsWith("{`n  `"allowManagedMcpServersOnly`": false,`n  `"allowedMcpServers`": [`n", [System.StringComparison]::Ordinal) | Should-BeTrue
     }
 }
 
@@ -230,7 +230,7 @@ Describe 'Test-McpCatalogue -Local' {
 
 Describe 'ConvertTo-McpPolicyText and ConvertTo-McpDropInText' {
     It 'renders an empty policy as setup-dev-mac does, plus the WSL key' {
-        ConvertTo-McpPolicyText -Entries @() | Should-Be "{`n  `"allowManagedMcpServersOnly`": true,`n  `"allowedMcpServers`": [],`n  `"deniedMcpServers`": [],`n  `"wslInheritsWindowsSettings`": true`n}`n"
+        ConvertTo-McpPolicyText -Entries @() | Should-Be "{`n  `"allowManagedMcpServersOnly`": false,`n  `"allowedMcpServers`": [],`n  `"deniedMcpServers`": [],`n  `"wslInheritsWindowsSettings`": true`n}`n"
     }
 
     It 'renders a drop-in, one line per entry in the policy line format' {

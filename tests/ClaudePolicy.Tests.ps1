@@ -234,12 +234,20 @@ Describe 'Test-ClaudePolicyCatalogue' {
         $problems[0] | Should-BeLikeString '*wslInheritsWindowsSettings*'
     }
 
-    It 'names allowManagedMcpServersOnly set to false' {
+    It 'names allowManagedMcpServersOnly set to true (ADR-035)' {
         $policy = Get-FreshPolicy
-        $policy.allowManagedMcpServersOnly = $false
+        $policy.allowManagedMcpServersOnly = $true
         $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
         $problems.Count | Should-Be 1
-        $problems[0] | Should-BeLikeString '*allowManagedMcpServersOnly*'
+        $problems[0] | Should-BeLikeString '*allowManagedMcpServersOnly must be false*'
+    }
+
+    It 'names a missing allowManagedMcpServersOnly' {
+        $policy = Get-FreshPolicy
+        $policy.Remove('allowManagedMcpServersOnly')
+        $problems = @(Test-ClaudePolicyCatalogue -Policy $policy)
+        $problems.Count | Should-Be 1
+        $problems[0] | Should-BeLikeString '*allowManagedMcpServersOnly is missing; it must be false*'
     }
 
     It 'names deniedMcpServers that is <Name>, not a list' -ForEach @(

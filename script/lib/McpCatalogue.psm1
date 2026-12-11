@@ -649,7 +649,7 @@ function ConvertTo-McpPolicyText {
     )
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('{')
-    $lines.Add('  "allowManagedMcpServersOnly": true,')
+    $lines.Add('  "allowManagedMcpServersOnly": false,')
     if ($Entries.Count -gt 0) {
         $lines.Add('  "allowedMcpServers": [')
         $lines.Add((@($Entries | ForEach-Object { Get-McpPolicyLine -Entry $_ }) -join ",`n"))

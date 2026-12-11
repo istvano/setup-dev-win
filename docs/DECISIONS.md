@@ -1083,3 +1083,32 @@ ever in this repository. Scheduling stays with the operator.
 
 A machine that persisted `profiles` keeps its value (ADR-015), so it gets `backup` only when the
 operator passes `-Profiles` once.
+
+## ADR-035: The MCP allowlist is a soft one
+
+Status: accepted, 2026-12-11, at the operator's explicit request. Follows setup-dev-mac's
+ADR-061. Reverses option C of ADR-033 and ADR-030 where it says no user, project or local
+setting can widen the allowlist; the entry rules of both are unchanged.
+
+`mcp\managed-settings.json` renders `"allowManagedMcpServersOnly": false`, written out, and
+`Test-ClaudePolicyCatalogue` refuses `true` and a missing key. Claude Code then merges
+`allowedMcpServers` entries from user, project and local settings into the managed list
+(`code.claude.com/docs/en/managed-mcp.md`, read 2026-12-11), so a project allows its own server
+from its own `.claude\settings.json` or `.claude\settings.local.json`. The reason is the Mac's:
+a project server is an absolute command with the project's path as an argument, and each one
+needed a machine-local entry and an elevated apply. `wslInheritsWindowsSettings` stays `true`,
+so Claude Code in the `dev` WSL distro gets the same soft allowlist.
+
+Given up: the allowlist is no longer a boundary. Any settings file Claude Code reads can add an
+entry, a cloned repository's included, and nothing validates such an entry, so the pinning rule
+binds only the catalogue and the local file. ADR-033 rejected this for that reason; the operator
+accepts it.
+
+Kept: a server no entry matches still does not load. `serverName` is still refused in the
+catalogue and the local file, and does nothing in a project either, because the managed list has
+`serverCommand` and `serverUrl` entries and a name match counts only when the list has none of
+that kind. Verify still fails on any other drop-in.
+
+Not verified: that project-scope entries merge as the page says has been read, not observed.
+The change was made on the Mac, where PowerShell is not installed, so `script\test.ps1` was not
+run; run it on Windows before applying.

@@ -830,7 +830,7 @@ owned by Administrators, SYSTEM or TrustedInstaller, or that anyone else can wri
 same. Restart any running Claude Code session after an install.
 
 Verify also fails on any `managed-settings.d\*.json` other than `50-local.json` and names it:
-a drop-in can widen the allowlist or turn `allowManagedMcpServersOnly` off. Review it and
+a drop-in can widen the allowlist or change `allowManagedMcpServersOnly`. Review it and
 remove it. An HKLM registry policy (the `Settings` value under `HKLM\SOFTWARE\Policies\ClaudeCode`)
 ranks above the file and verify does not read it. If the effective policy surprises you, run
 `/status` in `claude`: its `Setting sources` line names the managed source in use.
@@ -842,6 +842,28 @@ contacted, so the URL does not need to be real:
 claude mcp list
 claude mcp add --transport http probe https://example.com/mcp
 ```
+
+### Project servers (ADR-035)
+
+The allowlist is a soft one, so a project allows its own server with no elevation and no
+`policy apply`. Define the server in the project's `.mcp.json`, then add a matching entry
+under `allowedMcpServers` in the project's `.claude\settings.json`, or in
+`.claude\settings.local.json` when the command holds a machine path:
+
+```json
+{
+  "allowedMcpServers": [
+    { "serverCommand": ["C:\\path\\to\\server.exe", "serve", "--workspace", "C:\\path\\to\\project"] }
+  ]
+}
+```
+
+Use `serverCommand` (the exact command and every argument, in order) or `serverUrl`. A
+`serverName` entry does nothing: the managed list has command and URL entries, so Claude Code
+matches stdio servers by command only and remote servers by URL only. Nothing here validates a
+project's entry, so pin a runner's version yourself, and read the `allowedMcpServers` block of
+a repository you did not write before starting a session in it. Claude Code in the `dev` WSL
+distro follows this file, so the same holds there.
 
 ### Machine-local servers
 
