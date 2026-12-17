@@ -19,11 +19,11 @@ BeforeAll {
     $script:RealHashes = @((Get-TestHash -Path $script:RealCatalogue), (Get-TestHash -Path $script:RealDeclared))
     # The pins the tests are written against, whatever mcp\catalogue.json carries today.
     $script:Pins = [ordered]@{
-        playwright = '0.0.86'
-        context7 = '4.9.1'
-        fetch = '2026.11.27'
-        git = '2026.11.27'
-        'sequential-thinking' = '2.2.0'
+        playwright = '0.0.87'
+        context7 = '4.9.13'
+        fetch = '2026.12.11'
+        git = '2026.12.11'
+        'sequential-thinking' = '2.2.1'
         slack = '1.3.0'
         'chrome-devtools' = '1.11.0'
     }
@@ -118,8 +118,8 @@ Describe 'pwsh -File script\mcp.ps1' {
 
         $script:Registry = @{
             'https://registry.npmjs.org/@playwright/mcp' = '{"dist-tags":{"latest":"0.0.90"}}'
-            'https://registry.npmjs.org/@upstash/context7-mcp' = '{"dist-tags":{"latest":"4.9.1"}}'
-            'https://pypi.org/pypi/mcp-server-fetch/json' = '{"info":{"version":"2026.12.1"}}'
+            'https://registry.npmjs.org/@upstash/context7-mcp' = '{"dist-tags":{"latest":"4.9.13"}}'
+            'https://pypi.org/pypi/mcp-server-fetch/json' = '{"info":{"version":"2026.12.20"}}'
         }
         $script:RegistryCalls = [System.Collections.Generic.List[string]]::new()
         Mock -ModuleName McpCommand Invoke-McpRegistry {
@@ -193,10 +193,10 @@ Describe 'pwsh -File script\mcp.ps1' {
             Invoke-Mcp -Command 'list' | Should-Be 0
             $script:Out[0] | Should-Be "NAME`tSOURCE`tORIGIN`tENTRY`tREGISTERED"
             $script:Out.Count | Should-Be 21 -Because 'a header, 19 catalogue rows and 1 local row'
-            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.86`tno"
+            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.87`tno"
             $script:Out | Should-ContainCollection "atlassian`tuser`tcatalogue`thttps://mcp.atlassian.com/v2/mcp`tyes"
             $script:Out | Should-ContainCollection "slack`tuser`tcatalogue`tnpx -y slack-mcp-server@1.3.0`tyes"
-            $script:Out | Should-ContainCollection "git`tuser`tcatalogue`tuvx mcp-server-git@2026.11.27`tdiffers"
+            $script:Out | Should-ContainCollection "git`tuser`tcatalogue`tuvx mcp-server-git@2026.12.11`tdiffers"
             $script:Out | Should-ContainCollection "gmail`tconnector`tcatalogue`thttps://gmailmcp.googleapis.com/mcp/v1`t-"
             $script:Out | Should-ContainCollection "chrome-devtools`tplugin`tcatalogue`tnpx chrome-devtools-mcp@1.11.0`t-"
             $script:Out[-1] | Should-Be "bi-toolbox`tuser`tlocal`thttp://127.0.0.1:5055/mcp`tno"
@@ -213,9 +213,9 @@ Describe 'pwsh -File script\mcp.ps1' {
         }
 
         It 'matches a registered name exactly: Playwright is not playwright' {
-            Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"Playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.86"]}}}'
+            Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"Playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.87"]}}}'
             Invoke-Mcp -Command 'list' | Should-Be 0
-            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.86`tno"
+            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.87`tno"
         }
 
         It 'compares commands as argument lists: a re-split argument differs' {
@@ -236,7 +236,7 @@ Describe 'pwsh -File script\mcp.ps1' {
             Write-TestFile -Path $script:ConfigPath -Text $Text
             Invoke-Mcp -Command 'list' | Should-Be 0
             @($script:Out | Where-Object { $_ -like "warn:Cannot read $($script:ConfigPath) (*); every server is shown as not registered." }).Count | Should-Be 1
-            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.86`tno"
+            $script:Out | Should-ContainCollection "playwright`tuser`tcatalogue`tnpx -y @playwright/mcp@0.0.87`tno"
         }
 
         It 'fails, naming why, when the machine-local file is refused' {
@@ -276,7 +276,7 @@ Describe 'pwsh -File script\mcp.ps1' {
             Install-TestPolicy
             Invoke-Mcp -Command 'install' -Argument @('playwright') | Should-Be 0
             $script:Calls.Count | Should-Be 1
-            $script:Calls[0] | Should-BeCollection @('mcp', 'add', '-s', 'user', 'playwright', '--', 'npx', '-y', '@playwright/mcp@0.0.86')
+            $script:Calls[0] | Should-BeCollection @('mcp', 'add', '-s', 'user', 'playwright', '--', 'npx', '-y', '@playwright/mcp@0.0.87')
             $script:Out | Should-ContainCollection 'ok:Registered playwright.'
         }
 
@@ -290,7 +290,7 @@ Describe 'pwsh -File script\mcp.ps1' {
             Install-TestPolicy
             Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.1"]}}}'
             Invoke-Mcp -Command 'install' -Argument @('playwright') | Should-Be 0
-            Get-CallText | Should-BeCollection @('mcp remove -s user playwright', 'mcp add -s user playwright -- npx -y @playwright/mcp@0.0.86')
+            Get-CallText | Should-BeCollection @('mcp remove -s user playwright', 'mcp add -s user playwright -- npx -y @playwright/mcp@0.0.87')
         }
 
         It 'fails closed, registering nothing, when Claude Code''s configuration is <Name>' -ForEach @(
@@ -306,7 +306,7 @@ Describe 'pwsh -File script\mcp.ps1' {
 
         It 'does not call claude when the registration is already equal' {
             Install-TestPolicy
-            Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.86"]}}}'
+            Write-TestFile -Path $script:ConfigPath -Text '{"mcpServers":{"playwright":{"type":"stdio","command":"npx","args":["-y","@playwright/mcp@0.0.87"]}}}'
             Invoke-Mcp -Command 'install' -Argument @('playwright') | Should-Be 0
             Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-ClaudeCli
             $script:Out | Should-ContainCollection 'info:playwright is already registered.'
@@ -315,7 +315,7 @@ Describe 'pwsh -File script\mcp.ps1' {
         It 'looks for the entry in the installed policy by content, not by name' {
             Install-TestPolicy
             $text = [System.IO.File]::ReadAllText($script:Target)
-            Write-TestFile -Path $script:Target -Text $text.Replace('"@playwright/mcp@0.0.86"', '"@playwright/mcp@0.0.1"')
+            Write-TestFile -Path $script:Target -Text $text.Replace('"@playwright/mcp@0.0.87"', '"@playwright/mcp@0.0.1"')
             Invoke-Mcp -Command 'install' -Argument @('playwright') | Should-Be 1
             $script:Out | Should-ContainCollection "warn:playwright is not in the installed policy; $script:Hint"
             Should-NotInvoke -ModuleName McpCommand -CommandName Invoke-ClaudeCli
@@ -394,10 +394,10 @@ Describe 'pwsh -File script\mcp.ps1' {
         It 'reports behind, current, unknown and no pin, with the plugin suffix' {
             $script:LocalText = $script:Good
             Invoke-Mcp -Command 'versions' | Should-Be 0
-            $script:Out | Should-ContainCollection 'behind   playwright 0.0.86 -> 0.0.90'
-            $script:Out | Should-ContainCollection 'current  context7 4.9.1'
-            $script:Out | Should-ContainCollection 'behind   fetch 2026.11.27 -> 2026.12.1'
-            $script:Out | Should-ContainCollection 'unknown  git 2026.11.27 (registry unreachable)'
+            $script:Out | Should-ContainCollection 'behind   playwright 0.0.87 -> 0.0.90'
+            $script:Out | Should-ContainCollection 'current  context7 4.9.13'
+            $script:Out | Should-ContainCollection 'behind   fetch 2026.12.11 -> 2026.12.20'
+            $script:Out | Should-ContainCollection 'unknown  git 2026.12.11 (registry unreachable)'
             $script:Out | Should-ContainCollection 'no pin   atlassian (url)'
             $script:Out | Should-ContainCollection 'unknown  chrome-devtools 1.11.0 (registry unreachable) (pin follows the plugin)'
             $script:Out | Should-ContainCollection 'no pin   github (url) (pin follows the plugin)'
@@ -428,7 +428,7 @@ Describe 'pwsh -File script\mcp.ps1' {
         ) {
             $script:Registry['https://registry.npmjs.org/@playwright/mcp'] = $Body
             Invoke-Mcp -Command 'versions' | Should-Be 0
-            $script:Out | Should-ContainCollection 'unknown  playwright 0.0.86 (registry unreachable)'
+            $script:Out | Should-ContainCollection 'unknown  playwright 0.0.87 (registry unreachable)'
         }
 
         It 'says no pin for a command that runs no resolver' {
@@ -452,7 +452,7 @@ Describe 'pwsh -File script\mcp.ps1' {
         It '-DryRun shows the change and changes nothing' {
             Invoke-Mcp -Command 'repin' -Argument @('playwright') -DryRun | Should-Be 0
             $script:Out | Should-ContainCollection 'Would repin:'
-            $script:Out | Should-ContainCollection '  playwright 0.0.86 -> 0.0.90'
+            $script:Out | Should-ContainCollection '  playwright 0.0.87 -> 0.0.90'
             $script:Out | Should-ContainCollection 'info:Dry run: nothing was changed.'
             Assert-Unchanged
         }
@@ -461,12 +461,12 @@ Describe 'pwsh -File script\mcp.ps1' {
             $before = [System.IO.File]::ReadAllText($script:Catalogue)
             Invoke-Mcp -Command 'repin' -Argument @('playwright') | Should-Be 0
             $after = [System.IO.File]::ReadAllBytes($script:Catalogue)
-            $expected = [System.Text.UTF8Encoding]::new($false).GetBytes($before.Replace('"@playwright/mcp@0.0.86"', '"@playwright/mcp@0.0.90"'))
+            $expected = [System.Text.UTF8Encoding]::new($false).GetBytes($before.Replace('"@playwright/mcp@0.0.87"', '"@playwright/mcp@0.0.90"'))
             [Convert]::ToHexString($after) | Should-Be ([Convert]::ToHexString($expected)) -Because 'exactly one argument changes; key order, spacing and LF stay'
             ($after -contains [byte]13) | Should-BeFalse -Because 'the catalogue is LF only'
             [System.IO.File]::ReadAllText($script:Declared) | Should-Be (Get-TestRender -Path $script:Catalogue)
             $script:Out | Should-ContainCollection 'Make the same change in setup-dev-mac (mcp/catalogue.json) and setup-dev-linux-wsl (mcp/catalogue.json):'
-            $script:Out | Should-ContainCollection '  playwright 0.0.86 -> 0.0.90'
+            $script:Out | Should-ContainCollection '  playwright 0.0.87 -> 0.0.90'
             $script:Out[-1] | Should-Be 'Next: commit, then pwsh -File script\mcp.ps1 policy apply && pwsh -File script\mcp.ps1 install playwright'
         }
 
@@ -483,7 +483,7 @@ Describe 'pwsh -File script\mcp.ps1' {
 
         It 'says so, and changes nothing, when the pin is already current' {
             Invoke-Mcp -Command 'repin' -Argument @('context7') | Should-Be 0
-            $script:Out | Should-ContainCollection 'info:context7 is already at 4.9.1.'
+            $script:Out | Should-ContainCollection 'info:context7 is already at 4.9.13.'
             $script:Out | Should-ContainCollection 'info:Nothing to repin.'
             Assert-Unchanged
         }
@@ -509,8 +509,8 @@ Describe 'pwsh -File script\mcp.ps1' {
         It '-All covers the catalogue npx and uvx entries, and leaves an unreachable one as it is' {
             $script:LocalText = '[ { "name": "mine", "command": ["uvx", "tool@1.0"] } ]'
             Invoke-Mcp -Command 'repin' -All -DryRun | Should-Be 0
-            $script:Out | Should-ContainCollection '  fetch 2026.11.27 -> 2026.12.1'
-            $script:Out | Should-ContainCollection '  playwright 0.0.86 -> 0.0.90'
+            $script:Out | Should-ContainCollection '  fetch 2026.12.11 -> 2026.12.20'
+            $script:Out | Should-ContainCollection '  playwright 0.0.87 -> 0.0.90'
             $script:Out | Should-ContainCollection 'warn:git: registry unreachable; left as it is.'
             ($script:Out -join "`n") | Should-NotBeLikeString '*chrome-devtools*'
             ($script:RegistryCalls -contains 'https://pypi.org/pypi/tool/json') | Should-BeFalse
@@ -529,7 +529,7 @@ Describe 'pwsh -File script\mcp.ps1' {
             # command), then the second fails.
             Mock -ModuleName McpCommand Set-McpCatalogueVersion {
                 if ($Name -eq 'fetch') { throw 'disk full' }
-                $text = [System.IO.File]::ReadAllText($Path).Replace('"@playwright/mcp@0.0.86"', "`"@playwright/mcp@$Version`"")
+                $text = [System.IO.File]::ReadAllText($Path).Replace('"@playwright/mcp@0.0.87"', "`"@playwright/mcp@$Version`"")
                 [System.IO.File]::WriteAllText($Path, $text, [System.Text.UTF8Encoding]::new($false))
             }
             Invoke-Mcp -Command 'repin' -Argument @('playwright', 'fetch') | Should-Be 1
@@ -763,11 +763,11 @@ Describe 'pwsh -File script\mcp.ps1' {
             It 'shows a line diff, - installed and + declared' {
                 Install-TestPolicy
                 $script:PolicyState = 'differs'
-                Write-TestFile -Path $script:Target -Text ([System.IO.File]::ReadAllText($script:Declared).Replace('"@playwright/mcp@0.0.86"', '"@playwright/mcp@0.0.1"'))
+                Write-TestFile -Path $script:Target -Text ([System.IO.File]::ReadAllText($script:Declared).Replace('"@playwright/mcp@0.0.87"', '"@playwright/mcp@0.0.1"'))
                 Invoke-Mcp -Command 'policy' -Argument @('diff') | Should-Be 0
                 $script:Out | Should-ContainCollection 'info:The installed policy differs from the declared policy (- installed, + declared).'
                 $script:Out | Should-ContainCollection '-    { "serverCommand": ["npx", "-y", "@playwright/mcp@0.0.1"] },'
-                $script:Out | Should-ContainCollection '+    { "serverCommand": ["npx", "-y", "@playwright/mcp@0.0.86"] },'
+                $script:Out | Should-ContainCollection '+    { "serverCommand": ["npx", "-y", "@playwright/mcp@0.0.87"] },'
             }
 
             It 'reports the suspension, the drop-in against the local file, and foreign drop-ins' {
