@@ -10,7 +10,7 @@
     Root directory for WSL distributions (default: the value setup.ps1 persisted, else D:\WSL).
 .PARAMETER Profiles
     Comma-separated profiles (core, dev, security, productivity, backup,
-    productivity-extra, local-llm, lab). Decides whether Hyper-V is expected
+    productivity-extra, local-llm, local-media, lab). Decides whether Hyper-V is expected
     (default: the value setup.ps1 persisted, which wins over the default
     core,dev,security,productivity,backup).
 .PARAMETER LinuxUser

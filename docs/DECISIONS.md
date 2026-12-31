@@ -447,7 +447,8 @@ Mono`.
 
 Status: accepted, 2026-11-26.
 
-Eight profiles, in catalogue order: `core`, `dev`, `security`, `productivity`, `backup`,
+Eight profiles when this was decided, in catalogue order (ADR-036 later adds a ninth,
+`local-media`, after `local-llm`): `core`, `dev`, `security`, `productivity`, `backup`,
 `productivity-extra`, `local-llm`, `lab` (no packages; Hyper-V only, Pro only). The
 default set is `core,dev,security,productivity`; `core` is always included. `backup`
 (restic, rclone) is opt-in by operator decision, not part of the default (superseded by
@@ -625,7 +626,8 @@ Deliberate readings. The firewall values come from the effective policy store
 because Microsoft's default for it is block. The listener check covers `wslrelay`,
 `vmmem`, `vmmemWSL`, `docker-proxy`, `com.docker.backend`, `vpnkit` and `LM Studio` on a
 non-loopback address; LM Studio's process name is unconfirmed until it is seen on
-hardware. An AutoPlay with no value means on. Diagnostic data reads the Group Policy
+hardware.
+ADR-036 adds `ComfyUI`, equally unconfirmed. An AutoPlay with no value means on. Diagnostic data reads the Group Policy
 value, then the Settings value. Copilot is found through `Get-AppxPackage` and winget.
 simplewall is reported as installed and its filtering is the operator's. The PowerShell 2.0 engine was
 removed from Windows 11 24H2 (KB5065506), so its feature row is absent; the report says
@@ -1112,3 +1114,40 @@ that kind. Verify still fails on any other drop-in.
 Not verified: that project-scope entries merge as the page says has been read, not observed.
 The change was made on the Mac, where PowerShell is not installed, so `script\test.ps1` was not
 run; run it on Windows before applying.
+
+## ADR-036: local-media, ComfyUI as a second opt-in local inference application
+
+Status: accepted, 2026-12-31, at the operator's request. Follows setup-dev-mac's ADR-063.
+
+A ninth profile, `local-media`, after `local-llm` in catalogue order, holding
+`Comfy.ComfyUI-Desktop`. It is opt-in; the default set is unchanged. The operator makes video
+and animation (text to video, video to video) for presentations and training material, on the
+machine's NVIDIA GPU.
+
+ComfyUI runs on Windows directly, as LM Studio does, and not in the `dev` WSL distro or a
+container there. That is the operator's decision: the GPU path through WSL exists
+(setup-dev-linux-wsl, `gpu-nvidia`) and was not wanted for this. One instance, on whatever
+device the app picks; the repository selects no GPU.
+
+It is a separate profile from `local-llm` because it is not an LLM runtime and the two are
+selected independently. winget, newest stable, unpinned (ADR-016). The package was confirmed to
+exist in `microsoft/winget-pkgs` under `manifests/c/Comfy/ComfyUI-Desktop` on 2026-12-31; that
+it installs without elevation is unproven and is in `TASKS.md`.
+
+The app carries its own Python and PyTorch and updates itself. Nothing in this repository
+installs, pins or manages either. Custom nodes are arbitrary Python fetched from GitHub and run
+as the user, a larger trust surface than LM Studio's models; reviewing a node is the operator's.
+Usage metrics are an opt-in question at onboarding (upstream README, read 2026-12-31): decline.
+
+The posture report's listener check (ADR-026) gains `ComfyUI`. Upstream's default is
+`127.0.0.1:8000` (`DEFAULT_SERVER_ARGS` in `Comfy-Org/desktop`), read from source and not seen
+on hardware. The server is a Python child of the desktop app, so the process that owns the
+port may not be named `ComfyUI`; until that is confirmed (`docs/OPERATIONS.md`, "Posture report acceptance")
+this check may not see a ComfyUI server at all, and its `none` is not evidence for ComfyUI.
+
+The port is a starting point: the app scans upward when 8000 is taken. A `COMFY_HOST` override
+also exists in that source and was not traced, so a non-loopback bind can come from outside the
+app's settings.
+
+Postponed, not rejected: `comfy-cli` and driving ComfyUI from Claude. `comfy-cli` is a PyPI
+tool and would need a route that respects winget-only.

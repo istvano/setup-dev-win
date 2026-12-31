@@ -21,9 +21,11 @@ Import-Module (Join-Path $libRoot 'WindowsFeatures.psm1') -Force
 Import-Module (Join-Path $libRoot 'Winget.psm1') -Force
 
 $script:WslHyperVVmCreatorId = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'
-# 'LM Studio': the owning process name still needs confirming on hardware. com.docker.backend and
-# vpnkit are Docker Desktop's host-side listeners.
-$script:ListenerProcesses = @('wslrelay', 'vmmem', 'vmmemWSL', 'docker-proxy', 'com.docker.backend', 'vpnkit', 'LM Studio')
+# 'LM Studio' and 'ComfyUI': the owning process names still need confirming on hardware.
+# ComfyUI's server is a Python child of the desktop app, so the listener may be owned by a
+# process named for the bundled interpreter and not for the app (ADR-036).
+# com.docker.backend and vpnkit are Docker Desktop's host-side listeners.
+$script:ListenerProcesses = @('wslrelay', 'vmmem', 'vmmemWSL', 'docker-proxy', 'com.docker.backend', 'vpnkit', 'LM Studio', 'ComfyUI')
 $script:ElevatedMessage = 'needs an elevated terminal'
 
 # ---------------------------------------------------------------- shared helpers
@@ -357,7 +359,7 @@ function Get-PortProxyState {
 
 function Get-ExposedListenerState {
     # Microsoft: https://learn.microsoft.com/powershell/module/nettcpip/get-nettcpconnection
-    # Listeners owned by the WSL, VM and local-LLM processes on a non-loopback address.
+    # Listeners owned by the WSL, VM, local-LLM and local-media processes on a non-loopback address.
     [CmdletBinding()]
     [OutputType([string])]
     param()

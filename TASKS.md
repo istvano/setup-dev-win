@@ -14,6 +14,16 @@ implemented. "Phase Wn" is a spec phase, not a decision; decisions are the ADRs 
       `JetBrainsMono Nerd Font Mono` in Windows Terminal's font list after closing every
       Terminal window, see a re-run of `-Stage apps` retry only a failed app, and see the
       profiles hint on a machine that kept `profiles = core` without `-Profiles`.
+- [ ] `local-media` acceptance (ADR-036), on hardware: `Comfy.ComfyUI-Desktop` installs with no
+      elevated prompt and `verify` counts it as declared; decline usage metrics at onboarding;
+      the server listens on `127.0.0.1` only; the listener's process name is confirmed and
+      `$script:ListenerProcesses` corrected (`docs/OPERATIONS.md`). Confirm the metrics
+      opt-out on the installed app: ADR-036 rests on upstream's README alone. Record where
+      the app keeps models and outputs and add an `--exclude` for it to the restic command
+      in `docs/OPERATIONS.md`, beside `.lmstudio`; until then that command backs them up.
+- [ ] `comfy-cli` and driving ComfyUI from Claude: postponed by the operator on 2026-12-31.
+      Needs an install route that keeps winget-only, and whether the CLI can queue workflows
+      against the desktop app's server is unverified.
 - [ ] Phase W4 acceptance: the code, ADR-024, ADR-025 and the runbook are done; run the
       "W4 acceptance" checklist in `docs/OPERATIONS.md` on hardware, then set the values
       under "Manual settings". Done when Terminal opens `dev` with the font and posture.
