@@ -11,8 +11,8 @@ BeforeAll {
 }
 
 Describe 'profile list' {
-    It 'Get-ValidProfiles is the eight profiles in catalogue order' {
-        Get-ValidProfiles | Should-BeCollection @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'lab')
+    It 'Get-ValidProfiles is the nine profiles in catalogue order' {
+        Get-ValidProfiles | Should-BeCollection @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'local-media', 'lab')
     }
     It 'Get-DefaultProfileText is the default set' {
         Get-DefaultProfileText | Should-Be 'core,dev,security,productivity,backup'
@@ -51,6 +51,7 @@ Describe 'catalogue' {
         @{ Profile = 'backup'; Ids = @('restic.restic', 'Rclone.Rclone') }
         @{ Profile = 'productivity-extra'; Ids = @('Google.Chrome', 'Mozilla.Firefox', 'SlackTechnologies.Slack', 'Anthropic.Claude', '9PLM9XGG6VKS', 'OBSProject.OBSStudio', 'mpv.net', 'Tailscale.Tailscale', 'OpenVPNTechnologies.OpenVPN') }
         @{ Profile = 'local-llm'; Ids = @('ElementLabs.LMStudio') }
+        @{ Profile = 'local-media'; Ids = @('Comfy.ComfyUI-Desktop') }
         @{ Profile = 'lab'; Ids = @('SoftwareFreedomConservancy.QEMU') }
     ) {
         @(Get-AppPackages -Profiles @($Profile) | ForEach-Object { $_.Id }) | Should-BeCollection $Ids
@@ -98,6 +99,6 @@ Describe 'ConvertTo-ProfileList' {
         InModuleScope Runner { ConvertTo-ProfileList 'dev,local-llm' } | Should-BeCollection @('core', 'dev', 'local-llm')
     }
     It 'rejects an unknown name and names the valid list' {
-        { InModuleScope Runner { ConvertTo-ProfileList 'nope' } } | Should-Throw -ExceptionMessage '*nope*Valid: core, dev, security, productivity, backup, productivity-extra, local-llm, lab*'
+        { InModuleScope Runner { ConvertTo-ProfileList 'nope' } } | Should-Throw -ExceptionMessage '*nope*Valid: core, dev, security, productivity, backup, productivity-extra, local-llm, local-media, lab*'
     }
 }

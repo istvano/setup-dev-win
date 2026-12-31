@@ -10,7 +10,7 @@
 @{
     Default = @('core', 'dev', 'security', 'productivity', 'backup')
     DefaultCap = 40
-    Order = @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'lab')
+    Order = @('core', 'dev', 'security', 'productivity', 'backup', 'productivity-extra', 'local-llm', 'local-media', 'lab')
     Profiles = @{
         core = @(
             @{ Id = 'Microsoft.WindowsTerminal'; Name = 'Windows Terminal' }
@@ -47,6 +47,11 @@
         )
         'local-llm' = @(
             @{ Id = 'ElementLabs.LMStudio'; Name = 'LM Studio' }
+        )
+        # ComfyUI as its desktop app, on Windows directly and not in WSL (ADR-036). It
+        # carries its own Python and PyTorch; nothing here installs or manages either.
+        'local-media' = @(
+            @{ Id = 'Comfy.ComfyUI-Desktop'; Name = 'ComfyUI' }
         )
         # Hyper-V (Pro only) is a Windows feature, not a package. QEMU supplies qemu-img,
         # which converts the cloud image to the VHDX the test machine boots; the

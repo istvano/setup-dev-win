@@ -326,6 +326,19 @@ Describe 'Posture readers' {
         }
     }
 
+    # The name 'ComfyUI' is unconfirmed (ADR-036): this proves the list entry, not that a real
+    # ComfyUI server is owned by a process of that name.
+    It 'Get-ExposedListenerState reports a process named ComfyUI off loopback and ignores it on loopback' {
+        InModuleScope PostureChecks {
+            Mock Get-Command { [pscustomobject]@{ Name = 'Get-NetTCPConnection' } } -ParameterFilter { $Name -eq 'Get-NetTCPConnection' }
+            Mock Get-Process { [pscustomobject]@{ ProcessName = 'ComfyUI' } }
+            Mock Get-NetTCPConnection { @([pscustomobject]@{ LocalAddress = '0.0.0.0'; LocalPort = 8000; OwningProcess = 20 }) }
+            Get-ExposedListenerState | Should-Be 'ComfyUI 0.0.0.0:8000'
+            Mock Get-NetTCPConnection { @([pscustomobject]@{ LocalAddress = '127.0.0.1'; LocalPort = 8000; OwningProcess = 20 }) }
+            Get-ExposedListenerState | Should-Be 'none'
+        }
+    }
+
     It 'Get-AdminAccountState looks for S-1-5-32-544 behind a mockable group reader' {
         InModuleScope PostureChecks {
             Mock Get-CurrentGroupSid { @('S-1-1-0', 'S-1-5-32-544') }

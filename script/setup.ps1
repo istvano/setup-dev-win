@@ -7,7 +7,7 @@
     Exit code: 0 done, 3010 reboot required, 1 failure.
 .PARAMETER Profiles
     Comma-separated profiles: core, dev, security, productivity, backup,
-    productivity-extra, local-llm, lab. core is always included. Default:
+    productivity-extra, local-llm, local-media, lab. core is always included. Default:
     core,dev,security,productivity,backup. Persisted: a later run without -Profiles uses
     the last value given, and a persisted value wins over the default.
 .PARAMETER Stage

@@ -112,12 +112,13 @@ Things to expect:
 | backup | yes | `restic.restic`, `Rclone.Rclone` |
 | productivity-extra | no | `Google.Chrome`, `Mozilla.Firefox`, `SlackTechnologies.Slack`, `Anthropic.Claude`, ChatGPT `9PLM9XGG6VKS` (Microsoft Store source, ADR-023), `OBSProject.OBSStudio`, `mpv.net`, `Tailscale.Tailscale`, `OpenVPNTechnologies.OpenVPN` |
 | local-llm | no | `ElementLabs.LMStudio` |
+| local-media | no | `Comfy.ComfyUI-Desktop` |
 | lab | no | `SoftwareFreedomConservancy.QEMU` (plus Hyper-V, Pro only) |
 
 To opt in to everything:
 
 ```powershell
-pwsh -File script\setup.ps1 -Profiles core,dev,security,productivity,backup,productivity-extra,local-llm
+pwsh -File script\setup.ps1 -Profiles core,dev,security,productivity,backup,productivity-extra,local-llm,local-media
 ```
 
 A machine whose `state.json` already holds `profiles` (for example `core` from
@@ -657,6 +658,11 @@ Not yet run on hardware. Mark each `[x]` with the date when observed.
 - [ ] With LM Studio running and serving, confirm the process name it shows in Task
       Manager or `Get-Process`; if it is not `LM Studio`, correct `$script:ListenerProcesses`
       in `script/lib/PostureChecks.psm1`.
+- [ ] With ComfyUI running (`local-media`), find the process that owns its listening port
+      (`Get-NetTCPConnection -State Listen -LocalPort 8000` then `Get-Process -Id`); if it
+      is not `ComfyUI`, correct `$script:ListenerProcesses`. The server is a Python child
+      of the desktop app, so expect the name of the bundled interpreter. Confirm the
+      address is `127.0.0.1`.
 - [ ] Nothing changed: no new registry value or firewall rule after either run.
 
 ## Test machine (test-vm)
